@@ -12,6 +12,7 @@ final class WorkspaceWindowManager {
   var onChange: (() -> Void)?
   var onAppearanceChangeRequested: ((AppearanceMode) -> Void)?
   var onProjectOpened: ((String) -> Void)?
+  var onMobileConnectionRequested: (() -> Void)?
   private(set) var cloneSheet: GitCloneSheet?
   private var preparingToTerminate = false
 
@@ -120,6 +121,9 @@ final class WorkspaceWindowManager {
       self?.onAppearanceChangeRequested?(mode)
     }
     controller.workspace.onCloneRequested = { [weak self] in self?.requestClone() }
+    controller.workspace.onMobileConnectionRequested = { [weak self] in
+      self?.onMobileConnectionRequested?()
+    }
     controller.onActivate = { [weak self] in
       self?.focusedID = id
       self?.onChange?()
@@ -171,6 +175,40 @@ final class WorkspaceWindowManager {
           id: id, projectDirectory: controller.projectDirectory,
           workspace: controller.workspace.snapshot())
       }, focusedWindowID: active?.id)
+  }
+
+  func mobileTerminals() -> [MobileTerminal] {
+    order.flatMap { windowID -> [MobileTerminal] in
+      guard let controller = windows[windowID] else { return [] }
+      return controller.workspace.layout.paneIDs.compactMap { id in
+        guard let pane = controller.workspace.panes[id], let terminal = pane.terminal,
+          terminal.surface != nil, terminal.childPID > 0
+        else { return nil }
+        let status = terminal.programStatus
+        func clean(_ text: String, limit: Int = 512) -> String {
+          String(
+            String(
+              text.unicodeScalars.filter {
+                !CharacterSet.controlCharacters.contains($0)
+                  && $0.properties.generalCategory != .format
+              }
+            ).prefix(limit))
+        }
+        return MobileTerminal(
+          id: terminal.activityID,
+          project: clean((controller.projectDirectory as NSString).lastPathComponent),
+          projectDirectory: clean(controller.projectDirectory, limit: 4096), name: clean(pane.name),
+          directory: clean(terminal.workingDirectory, limit: 4096),
+          title: clean(terminal.terminalTitle),
+          state: status?.state.rawValue ?? "running", status: status?.statusLabel ?? "실행 중",
+          detail: clean(status?.message ?? status?.title ?? ""))
+      }
+    }
+  }
+
+  func mobileTerminal(_ id: UUID) -> TerminalView? {
+    windows.values.lazy.flatMap { $0.workspace.panes.values }.compactMap(\.terminal)
+      .first { $0.activityID == id && $0.surface != nil }
   }
 
   func applyAppearance(_ mode: AppearanceMode) {

@@ -34,6 +34,7 @@ final class WorkspaceView: NSView {
   var onAppearanceChangeRequested: ((AppearanceMode) -> Void)?
   var onFileTreeToggleRequested: (() -> Void)?
   var onCloneRequested: (() -> Void)?
+  var onMobileConnectionRequested: (() -> Void)?
   private var nextName = 1
   private let canvas = TerminalCanvasView()
   private lazy var canvasScroll = TerminalCanvasScrollView(canvas: canvas)
@@ -48,6 +49,8 @@ final class WorkspaceView: NSView {
     "moon", label: "다크 모드로 전환", target: self, action: #selector(toggleAppearance))
   private lazy var fileTreeButton = ChopStyle.iconButton(
     "sidebar.right", label: "파일 트리 보기", target: self, action: #selector(toggleFileTree))
+  private lazy var mobileButton = ChopStyle.iconButton(
+    "iphone", label: "모바일 연결", target: self, action: #selector(openMobileConnection))
   private(set) var isEditing = false
   private var restoredRunningIDs: [UUID] = []
   private var restoredWebPanes: [(id: UUID, url: URL?)] = []
@@ -111,6 +114,8 @@ final class WorkspaceView: NSView {
   @objc private func toggleAppearance() {
     onAppearanceChangeRequested?(engine.appearanceMode == .light ? .dark : .light)
   }
+
+  @objc private func openMobileConnection() { onMobileConnectionRequested?() }
 
   private func updateAppearanceButton() {
     let isLight = engine.appearanceMode == .light
@@ -619,7 +624,7 @@ final class WorkspaceView: NSView {
     let spacer = NSView()
     fileTreeButton.setButtonType(.pushOnPushOff)
     let toolbar = NSStackView(views: [
-      presets, spacer, editButton, fileTreeButton, appearanceButton,
+      presets, spacer, editButton, mobileButton, fileTreeButton, appearanceButton,
     ])
     toolbar.orientation = .horizontal
     toolbar.distribution = .fill

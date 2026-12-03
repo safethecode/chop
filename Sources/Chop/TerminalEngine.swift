@@ -91,8 +91,11 @@ final class TerminalEngine: NSObject {
       read_clipboard_cb: { userdata, _, state in
         MainActor.assumeIsolated {
           guard let view = TerminalEngine.view(userdata), let surface = view.surface else { return }
-          let text = TerminalEngine.shared?.readClipboardText() ?? ""
-          text.withCString { ghostty_surface_complete_clipboard_request(surface, $0, state, false) }
+          let mobile = view.takeMobilePaste()
+          let text = mobile ?? TerminalEngine.shared?.readClipboardText() ?? ""
+          text.withCString {
+            ghostty_surface_complete_clipboard_request(surface, $0, state, mobile != nil)
+          }
         }
       },
       confirm_read_clipboard_cb: { userdata, text, state, request in
