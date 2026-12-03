@@ -16,7 +16,9 @@ public enum MobileHTTPParseResult: Sendable {
 public enum MobileHTTP {
   public static func parse(_ bytes: Data) -> MobileHTTPParseResult {
     guard let boundary = bytes.range(of: Data("\r\n\r\n".utf8)) else {
-      return bytes.count > 16_384 ? .invalid(431) : .incomplete
+      let terminator = Data("\r\n\r\n".utf8)
+      let partial = (1...3).reversed().first { bytes.suffix($0) == terminator.prefix($0) } ?? 0
+      return bytes.count - partial > 16_384 ? .invalid(431) : .incomplete
     }
     guard boundary.lowerBound <= 16_384,
       let head = String(data: bytes[..<boundary.lowerBound], encoding: .utf8)

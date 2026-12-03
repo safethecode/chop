@@ -75,6 +75,19 @@ import Testing
   } else {
     Issue.record("Headers need a size limit")
   }
+  let head = "GET / HTTP/1.1\r\nHost: local\r\nX-Padding: "
+  let maximum = Data((head + String(repeating: "a", count: 16_384 - head.utf8.count)).utf8)
+  let terminator = Data("\r\n\r\n".utf8)
+  for split in 1...3 {
+    if case .incomplete = MobileHTTP.parse(maximum + terminator.prefix(split)) {
+    } else {
+      Issue.record("A split terminator must not count as header bytes")
+    }
+  }
+  if case .complete = MobileHTTP.parse(maximum + terminator) {
+  } else {
+    Issue.record("The maximum-size header must be accepted")
+  }
 }
 
 @Test func mobileInputAndNetworkScopeRejectControlsAndOtherSubnets() {

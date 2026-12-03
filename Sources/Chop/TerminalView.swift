@@ -152,9 +152,15 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
       return ""
     }
     defer { ghostty_surface_free_text(surface, &text) }
-    let count = Int(text.text_len)
-    let length = min(count, 32_768)
-    let bytes = UnsafeBufferPointer(start: contents.advanced(by: count - length), count: length)
+    return Self.screenSuffix(contents, count: Int(text.text_len))
+  }
+
+  static func screenSuffix(_ contents: UnsafePointer<CChar>, count: Int, limit: Int = 32_768)
+    -> String
+  {
+    var start = max(0, count - max(0, limit))
+    while start < count, UInt8(bitPattern: contents[start]) & 0xC0 == 0x80 { start += 1 }
+    let bytes = UnsafeBufferPointer(start: contents.advanced(by: start), count: count - start)
     return String(decoding: bytes.map { UInt8(bitPattern: $0) }, as: UTF8.self)
   }
 

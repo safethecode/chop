@@ -7,7 +7,7 @@ enum MobileInputFailure: Error { case closed, busy }
 @MainActor
 final class MobileAccessServer {
   enum State: Equatable {
-    case stopped, starting
+    case stopped, starting, waiting
     case ready(URL)
     case failed(String)
   }
@@ -32,6 +32,8 @@ final class MobileAccessServer {
   private var attempts: [String: (Date, Int)] = [:]
   private var inputRates: [UUID: (Date, Int)] = [:]
   private var requests: [UUID: [MobileInput]] = [:]
+  private let catalogLimit = 196_608
+  private let catalogLimitMessage = "터미널 정보가 너무 많아요. Mac에서 사용하지 않는 터미널을 닫은 뒤 새로고침해주세요."
 
   init(
     resources: URL, defaults: UserDefaults = .standard,
@@ -80,7 +82,9 @@ final class MobileAccessServer {
           self.state = .ready(url)
           self.defaults.set(Int(port.rawValue), forKey: "mobilePort")
           self.renewPairing()
+          guard self.generation == generation, case .ready = self.state else { return }
           self.refreshCatalog()
+          self.timer?.cancel()
           self.timer = Task { [weak self] in
             while !Task.isCancelled {
               self?.tick()
@@ -93,7 +97,7 @@ final class MobileAccessServer {
           } else {
             self.fail()
           }
-        case .waiting: self.fail()
+        case .waiting: self.state = .waiting
         default: break
         }
         self.onChange?()
@@ -133,8 +137,7 @@ final class MobileAccessServer {
     saveDevices()
     for connection in Array(connections.values) where connection.deviceID != nil {
       if connection.isStream {
-        connection.event("expired", value: ["message": "Mac에서 연결을 해제했어요."])
-        connection.finish()
+        connection.endStream("expired", message: "Mac에서 연결을 해제했어요.", discardUnsent: true)
       } else {
         connection.close()
       }
@@ -200,12 +203,20 @@ final class MobileAccessServer {
     connection.deviceID = device.id
     if request.method == "POST", request.path == "/api/disconnect" {
       authorization.revoke(device.id)
+      for stream in Array(connections.values) where stream.isStream && stream.deviceID == device.id
+      {
+        stream.endStream("expired", message: "Mac의 QR 코드로 다시 연결해주세요.", discardUnsent: true)
+      }
       requests.removeValue(forKey: device.id)
       saveDevices()
       connection.json(["disconnected": true])
     } else if request.method == "GET", request.path == "/api/terminals" {
       refreshCatalog()
-      connection.respond(MobileHTTP.response(status: 200, body: catalogData))
+      if catalogData.count > catalogLimit {
+        connection.reply(413, catalogLimitMessage)
+      } else {
+        connection.respond(MobileHTTP.response(status: 200, body: catalogData))
+      }
     } else if request.method == "GET", request.path == "/api/events" {
       beginStream(connection, terminalID: nil)
     } else if request.method == "GET", request.path.hasPrefix("/api/terminals/"),
@@ -310,11 +321,15 @@ final class MobileAccessServer {
   }
 
   private func beginStream(_ connection: MobileConnection, terminalID: UUID?) {
+    refreshCatalog()
+    guard catalogData.count <= catalogLimit else {
+      connection.reply(413, catalogLimitMessage)
+      return
+    }
     let previous = connections.values.filter {
-      $0.isStream && $0.deviceID == connection.deviceID
+      $0.isStream && !$0.isEnding && $0.deviceID == connection.deviceID
     }
     if previous.count >= 2 { previous.first?.close() }
-    refreshCatalog()
     connection.beginStream(terminalID: terminalID)
     connection.event("terminals", data: catalogData)
     connection.lastCatalog = catalogData
@@ -330,10 +345,13 @@ final class MobileAccessServer {
     }
     if let pairing = authorization.pairing, pairing.expiresAt <= now { renewPairing() }
     var screens: [UUID: Data] = [:]
-    for connection in Array(connections.values) where connection.isStream {
+    for connection in Array(connections.values) where connection.isStream && !connection.isEnding {
       guard let device = connection.deviceID, authorization.isAuthorized(device, now: now) else {
-        connection.event("expired", value: ["message": "Mac의 QR 코드로 다시 연결해주세요."])
-        connection.finish()
+        connection.endStream("expired", message: "Mac의 QR 코드로 다시 연결해주세요.", discardUnsent: true)
+        continue
+      }
+      guard catalogData.count <= catalogLimit else {
+        connection.endStream("unavailable", message: catalogLimitMessage, discardUnsent: true)
         continue
       }
       if connection.lastCatalog != catalogData {
@@ -342,8 +360,7 @@ final class MobileAccessServer {
       }
       if let id = connection.terminalID {
         guard lastCatalog.contains(where: { $0.id == id }) else {
-          connection.event("closed", value: ["message": "터미널이 종료됐어요. 목록에서 다시 선택해주세요."])
-          connection.finish()
+          connection.endStream("closed", message: "터미널이 종료됐어요. 목록에서 다시 선택해주세요.")
           continue
         }
         if screens[id] == nil, let text = screen(id) {
@@ -374,6 +391,7 @@ private final class MobileConnection {
   var deviceID: UUID?
   private(set) var terminalID: UUID?
   private(set) var isStream = false
+  private(set) var isEnding = false
   var lastCatalog = Data()
   var lastScreen: Data?
   var lastHeartbeat = Date()
@@ -457,7 +475,25 @@ private final class MobileConnection {
   func event(_ name: String, data: Data) {
     write(Data("event: \(name)\ndata: ".utf8) + data + Data("\n\n".utf8))
   }
-  func finish() { write(Data(), final: true) }
+  func endStream(_ name: String, message: String, discardUnsent: Bool = false) {
+    guard !isEnding else {
+      if discardUnsent { close() }
+      return
+    }
+    isEnding = true
+    timeout?.cancel()
+    timeout = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(10)) } catch { return }
+      self?.close()
+    }
+    if discardUnsent {
+      // Keep only the write already handed to Network.framework; discard queued private frames.
+      pending = sending ? Array(pending.prefix(1)) : []
+      pendingBytes = pending.reduce(0) { $0 + $1.0.count }
+    }
+    event(name, value: ["message": message])
+    write(Data(), final: true)
+  }
 
   func write(_ data: Data, final: Bool = false) {
     guard !closed else { return }

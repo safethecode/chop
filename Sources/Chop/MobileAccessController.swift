@@ -59,7 +59,10 @@ final class MobileAccessController: NSWindowController {
   }
 
   override func showWindow(_ sender: Any?) {
-    if case .ready = server.state {} else { refreshAddresses() }
+    switch server.state {
+    case .ready, .starting, .waiting: break
+    default: refreshAddresses()
+    }
     update()
     if window?.isVisible != true { window?.center() }
     super.showWindow(sender)
@@ -166,6 +169,9 @@ final class MobileAccessController: NSWindowController {
     case .starting:
       ready = false
       status.stringValue = "연결을 준비하고 있어요."
+    case .waiting:
+      ready = false
+      status.stringValue = "네트워크 연결을 기다리고 있어요."
     case .failed(let message):
       ready = false
       status.stringValue = message
@@ -173,7 +179,7 @@ final class MobileAccessController: NSWindowController {
       ready = false
       status.stringValue = available.isEmpty ? "연결 주소를 찾지 못했어요. 네트워크 연결을 확인해주세요." : ""
     }
-    let running = ready || server.state == .starting
+    let running = ready || server.state == .starting || server.state == .waiting
     startButton.title = running ? "연결 중지" : "연결 시작"
     startButton.isEnabled = running || !available.isEmpty
     addressPicker.isEnabled = !running
@@ -190,7 +196,7 @@ final class MobileAccessController: NSWindowController {
 
   @objc private func toggle() {
     switch server.state {
-    case .ready, .starting:
+    case .ready, .starting, .waiting:
       defaults.set(false, forKey: "mobileEnabled")
       server.stop()
     default: start()

@@ -27,9 +27,10 @@ private func mobileWait(_ condition: () -> Bool) async throws {
   let descriptor = MobileTerminal(
     id: id, project: "프로젝트", projectDirectory: "/tmp/project", name: "작업 터미널",
     directory: "/tmp/project", title: "현재 작업", state: "working", status: "작업 중", detail: "응답 작성")
+  var descriptors = [descriptor]
   let server = try MobileAccessServer(
     resources: root.appendingPathComponent("Resources/MobileWeb"), defaults: defaults,
-    catalog: { [descriptor] }, screen: { $0 == id ? output : nil },
+    catalog: { descriptors }, screen: { $0 == id ? output : nil },
     input: { value in
       guard value.terminalID == id else { throw MobileInputFailure.closed }
       calls.append(value)
@@ -105,9 +106,25 @@ private func mobileWait(_ condition: () -> Bool) async throws {
     try await request("api/input", token: token, body: JSONEncoder().encode(missing)).0 == 404)
   let stale = MobileInput(requestID: UUID(), serverID: UUID(), terminalID: id, text: "이전 연결")
   #expect(try await request("api/input", token: token, body: JSONEncoder().encode(stale)).0 == 409)
+  #expect(calls == [value])
   server.revokeAll()
+  output = "접근 해제 후 출력"
   try await mobileWait { received.contains("expired") }
+  #expect(!received.contains(output))
   #expect(try await request("api/terminals", token: token).0 == 401)
+  let nextCode = try #require(server.authorization.pairing?.code)
+  let nextPair = try await request(
+    "api/pair", body: JSONSerialization.data(withJSONObject: ["code": nextCode, "name": "다시 연결"]))
+  let nextToken = try #require(
+    (JSONSerialization.jsonObject(with: nextPair.1) as? [String: String])?["token"])
+  descriptors = Array(repeating: descriptor, count: 2000)
+  let tooLarge = try await request("api/terminals", token: nextToken)
+  #expect(tooLarge.0 == 413 && String(decoding: tooLarge.1, as: UTF8.self).contains("새로고침"))
+  #expect(try await request("api/events", token: nextToken).0 == 413)
+  descriptors = [descriptor]
+  #expect(try await request("api/terminals", token: nextToken).0 == 200)
+  #expect(try await request("api/disconnect", token: nextToken, body: Data("{}".utf8)).0 == 200)
+  #expect(try await request("api/terminals", token: nextToken).0 == 401)
 }
 
 @MainActor
@@ -164,6 +181,12 @@ private func mobileWait(_ condition: () -> Bool) async throws {
   let initialScreen = try #require(terminal.mobileOutput())
   #expect(initialScreen.contains("  READY"))
   #expect(initialScreen.last?.isWhitespace == false)
+  let longScreen = String(repeating: "한글🙂", count: 5000)
+  let suffix = longScreen.withCString {
+    TerminalView.screenSuffix($0, count: longScreen.utf8.count)
+  }
+  #expect(suffix.utf8.count <= 32_768 && !suffix.contains("\u{fffd}"))
+  #expect(longScreen.hasSuffix(suffix))
   if let path = ProcessInfo.processInfo.environment["CHOP_MOBILE_UI_FIXTURE"] {
     try await mobileUIFixture(
       at: URL(fileURLWithPath: path), root: root, manager: manager, one: one, two: two)

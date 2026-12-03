@@ -33,19 +33,25 @@ function forget(message) {
   pairScreen(message);
 }
 async function api(path, value) {
-  const response = await fetch(path, {
-    method: "POST", cache: "no-store", credentials: "omit",
-    headers: {"Content-Type": "application/json", ...(token ? {Authorization: `Bearer ${token}`} : {})},
-    body: JSON.stringify(value)
-  });
-  const body = await response.json();
-  if (!response.ok) {
-    if (response.status === 401) forget(body.message);
-    const error = new Error(body.message || "요청을 완료하지 못했어요.");
-    error.confirmed = true;
-    throw error;
-  }
-  return body;
+  const credential = token;
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 10000);
+  try {
+    const response = await fetch(path, {
+      method: "POST", cache: "no-store", credentials: "omit",
+      signal: controller.signal,
+      headers: {"Content-Type": "application/json", ...(credential ? {Authorization: `Bearer ${credential}`} : {})},
+      body: JSON.stringify(value)
+    });
+    const body = await response.json();
+    if (!response.ok) {
+      if (response.status === 401 && token === credential) forget(body.message);
+      const error = new Error(body.message || "요청을 완료하지 못했어요.");
+      error.confirmed = true;
+      throw error;
+    }
+    return body;
+  } finally { clearTimeout(deadline); }
 }
 async function pair(code) {
   $("pair-button").disabled = true;
@@ -62,8 +68,9 @@ async function pair(code) {
 }
 $("pair-form").addEventListener("submit", event => { event.preventDefault(); pair($("pair-code").value); });
 $("disconnect").addEventListener("click", async () => {
-  try { await api("/api/disconnect", {}); } catch (_) { /* The browser can always forget its credential. */ }
+  const request = api("/api/disconnect", {});
   forget("");
+  try { await request; } catch (_) { /* The browser can always forget its credential. */ }
 });
 
 function connectionState(value) {
@@ -192,7 +199,8 @@ function receive(name, value) {
     outputs.set(selected, value.text);
     $("output").textContent = value.text;
     if (follow) pane.scrollTop = pane.scrollHeight;
-  } else if (name === "expired") forget(value.message);
+  } else if (name === "unavailable") unavailable(value.message);
+  else if (name === "expired") forget(value.message);
   else if (name === "closed") {
     ended = true;
     $("terminal-error").textContent = value.message;
@@ -200,6 +208,13 @@ function receive(name, value) {
     updateControls();
     streamAbort?.abort();
   }
+}
+function unavailable(message) {
+  ended = true;
+  connectionState(false);
+  $("connection").textContent = "확인 필요";
+  $("connection-error").textContent = message;
+  streamAbort?.abort();
 }
 async function connect() {
   streamAbort?.abort();
@@ -214,6 +229,7 @@ async function connect() {
       const path = terminalID ? `/api/terminals/${terminalID}/events` : "/api/events";
       const response = await fetch(path, {headers: {Authorization: `Bearer ${token}`}, signal: controller.signal, cache: "no-store", credentials: "omit"});
       if (response.status === 401) { forget("Mac의 QR 코드로 다시 연결해주세요."); return; }
+      if (response.status === 413) { unavailable((await response.json()).message); return; }
       if (response.status === 404 && terminalID) { receive("closed", {message: "터미널이 종료됐어요. 목록에서 다시 선택해주세요."}); return; }
       if (!response.ok || !response.body) throw new Error("stream");
       const reader = response.body.getReader(), decoder = new TextDecoder();
@@ -259,8 +275,10 @@ async function send(value) {
     }
   } catch (error) {
     if (error.confirmed) pendingInput = null;
-    $("terminal-error").textContent = error.confirmed ? error.message : "전송 결과를 확인할 수 없어요. 터미널 출력을 확인한 뒤 다시 보내주세요.";
-    $("terminal-error").hidden = false;
+    if (selected === request.terminalID) {
+      $("terminal-error").textContent = error.confirmed ? error.message : "전송 결과를 확인할 수 없어요. 터미널 출력을 확인한 뒤 다시 보내주세요.";
+      $("terminal-error").hidden = false;
+    }
   } finally { busy = false; updateControls(); }
 }
 function requestID() {
