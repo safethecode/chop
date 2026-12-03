@@ -26,6 +26,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   var workingDirectory: String { didSet { onMetadataChange?() } }
   private var markedText = ""
   private var textAccumulator: [String]?
+  private var mobilePaste: String?
   private var copyShortcutKeys: Set<UInt16> = []
   private var lastPixelSize: CGSize = .zero
   private var lastScale: CGFloat = 0
@@ -92,6 +93,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   }
 
   func close() {
+    mobilePaste = nil
     copyShortcutKeys.removeAll()
     setHoveredLink(nil)
     activity = ProgramStatusRecords()
@@ -150,10 +152,67 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
       return ""
     }
     defer { ghostty_surface_free_text(surface, &text) }
-    let count = Int(text.text_len)
-    let length = min(count, 32_768)
-    let bytes = UnsafeBufferPointer(start: contents.advanced(by: count - length), count: length)
+    return Self.screenSuffix(contents, count: Int(text.text_len))
+  }
+
+  static func screenSuffix(_ contents: UnsafePointer<CChar>, count: Int, limit: Int = 32_768)
+    -> String
+  {
+    var start = max(0, count - max(0, limit))
+    while start < count, UInt8(bitPattern: contents[start]) & 0xC0 == 0x80 { start += 1 }
+    let bytes = UnsafeBufferPointer(start: contents.advanced(by: start), count: count - start)
     return String(decoding: bytes.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+  }
+
+  func mobileOutput() -> String? {
+    guard surface != nil else { return nil }
+    let text = serverScreenText()
+    guard
+      let end = text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted, options: .backwards)?
+        .upperBound
+    else { return "" }
+    return String(text[..<end])
+  }
+
+  func takeMobilePaste() -> String? {
+    defer { mobilePaste = nil }
+    return mobilePaste
+  }
+
+  func receiveMobileInput(_ input: MobileInput) throws {
+    guard surface != nil, childPID > 0 else { throw MobileInputFailure.closed }
+    guard !hasMarkedText(), textAccumulator == nil else { throw MobileInputFailure.busy }
+    if let text = input.text {
+      // Reuse Ghostty's bracketed-paste handling without changing the system clipboard.
+      mobilePaste = text
+      defer { mobilePaste = nil }
+      performBinding("paste_from_clipboard")
+      guard mobilePaste == nil else { throw MobileInputFailure.busy }
+    }
+    if let key = input.key { sendMobileKey(key) }
+    if input.submit { sendMobileKey(.enter) }
+  }
+
+  private func sendMobileKey(_ value: MobileKey) {
+    guard let surface else { return }
+    var key = ghostty_input_key_s()
+    key.keycode =
+      switch value {
+      case .enter: 36
+      case .tab: 48
+      case .escape: 53
+      case .up: 126
+      case .down: 125
+      case .interrupt: 8
+      }
+    if value == .interrupt {
+      key.mods = GHOSTTY_MODS_CTRL
+      key.unshifted_codepoint = 99
+    }
+    key.action = GHOSTTY_ACTION_PRESS
+    _ = ghostty_surface_key(surface, key)
+    key.action = GHOSTTY_ACTION_RELEASE
+    _ = ghostty_surface_key(surface, key)
   }
 
   var needsConfirmClose: Bool {

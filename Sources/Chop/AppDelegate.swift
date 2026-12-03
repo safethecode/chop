@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
       fileURL: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Chop/projects.json")))
   private var projectPanel: NSOpenPanel?
+  private var mobileAccess: MobileAccessController?
   private let engine = TerminalEngine()
   private lazy var activityNotifications = TerminalActivityNotifications()
   private let session = SessionCoordinator(
@@ -68,6 +69,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     session.attach(windowManager)
     session.saveNow()
+    if let resources = Bundle.main.resourceURL {
+      mobileAccess = try? MobileAccessController(
+        manager: windowManager, resources: resources.appendingPathComponent("MobileWeb"))
+      windowManager.onMobileConnectionRequested = { [weak self] in self?.openMobileConnection() }
+      mobileAccess?.restoreIfEnabled()
+    }
     NSApp.activate(ignoringOtherApps: true)
   }
 
@@ -116,6 +123,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
   @objc private func cloneProject() { windowManager.requestClone() }
 
+  @objc private func openMobileConnection() {
+    guard let mobileAccess else {
+      let alert = NSAlert()
+      alert.messageText = "모바일 연결 파일을 읽지 못했어요."
+      alert.addButton(withTitle: "확인")
+      alert.runModal()
+      return
+    }
+    mobileAccess.showWindow(nil)
+    NSApp.activate(ignoringOtherApps: true)
+  }
+
   func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
     let menu = NSMenu()
     for (title, action) in [
@@ -153,6 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    mobileAccess?.shutdown()
     session.prepareToTerminate()
     windowManager.shutdown()
     engine.shutdown()
@@ -216,6 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
       return !activityNotifications.isRequestingAuthorization
     }
     if menuItem.action == #selector(newWindow) { return true }
+    if menuItem.action == #selector(openMobileConnection) { return true }
     if menuItem.action == #selector(openProjectWindow) { return projectPanel == nil }
     if menuItem.action == #selector(cloneProject) { return true }
     if menuItem.action == #selector(chooseAppearance(_:)) {
@@ -296,6 +317,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let clone = fileMenu.addItem(
       withTitle: "GitHub 프로젝트 클론…", action: #selector(cloneProject), keyEquivalent: "")
     clone.target = self
+    fileMenu.addItem(
+      withTitle: "모바일 연결…", action: #selector(openMobileConnection), keyEquivalent: ""
+    ).target = self
     projectLibrary.install(in: fileMenu)
     fileItem.submenu = fileMenu
     mainMenu.addItem(fileItem)

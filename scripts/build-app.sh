@@ -26,6 +26,7 @@ cp "$project_directory/Resources/terminal.conf" "$app_path/Contents/Resources/te
 cp "$project_directory/Resources/terminal-light.conf" "$project_directory/Resources/terminal-dark.conf" "$app_path/Contents/Resources/"
 cp -R "$project_directory/Dependencies/ghostty-resources/." "$app_path/Contents/Resources/"
 cp "$project_directory/Resources/AppIcon.icns" "$app_path/Contents/Resources/AppIcon.icns"
+cp -R "$project_directory/Resources/MobileWeb" "$app_path/Contents/Resources/MobileWeb"
 
 # Local development signature; release distribution will need Developer ID signing.
 codesign --force --sign - "$app_path"
