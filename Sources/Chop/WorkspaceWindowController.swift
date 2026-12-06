@@ -7,21 +7,24 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
   let projectDirectory: String
   let workspace: WorkspaceView
   let content: WorkspaceSplitView
+  let zoomView: WorkspaceZoomView
   var pane: TerminalPaneView { workspace.focusedPane }
   var onClose: (() -> Void)?
   var onActivate: (() -> Void)?
+  var onZoomRequested: ((WorkspaceZoom.Action) -> Void)?
 
   init(
     engine: TerminalEngine, id: UUID = UUID(), snapshot: WorkspaceSnapshot? = nil,
     projectDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path,
-    defaults: UserDefaults = .standard
+    defaults: UserDefaults = .standard, zoom: WorkspaceZoom = WorkspaceZoom()
   ) {
     self.id = id
     self.projectDirectory = projectDirectory
     workspace = WorkspaceView(
       engine: engine, snapshot: snapshot, initialDirectory: projectDirectory)
     content = workspace.installFileBrowser(defaults: defaults)
-    let window = NSWindow(
+    zoomView = WorkspaceZoomView(workspace: workspace, zoom: zoom)
+    let window = WorkspaceWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
       styleMask: [.titled, .closable, .miniaturizable, .resizable],
       backing: .buffered,
@@ -32,23 +35,46 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     window.isReleasedWhenClosed = false
     window.center()
 
-    window.contentView = workspace
+    window.contentView = zoomView
 
     super.init(window: window)
     // The controller applies its own autosave name when it takes ownership of the window.
     windowFrameAutosaveName = "ChopWorkspaceWindow-\(id.uuidString)"
     window.delegate = self
-    content.onMinimumSizeChange = { [weak window] minimum in
-      guard let window else { return }
-      window.contentMinSize = minimum
-      let current = window.contentLayoutRect.size
-      if current.width < minimum.width || current.height < minimum.height {
-        window.setContentSize(
-          NSSize(
-            width: max(current.width, minimum.width), height: max(current.height, minimum.height)))
-      }
+    window.onZoomRequested = { [weak self] action in self?.onZoomRequested?(action) }
+    content.onMinimumSizeChange = { [weak self] minimum in
+      self?.updateMinimumSize(minimum)
     }
     content.refreshMinimumSize()
+  }
+
+  func applyZoom(_ zoom: WorkspaceZoom) {
+    zoomView.applyZoom(zoom)
+    content.refreshMinimumSize()
+  }
+
+  private func updateMinimumSize(_ logical: CGSize) {
+    guard let window else { return }
+    let scale = zoomView.zoom.scale
+    let visible = window.screen?.visibleFrame.size ?? NSSize(width: 100_000, height: 100_000)
+    let chrome = window.frame.height - window.contentLayoutRect.height
+    let minimum = NSSize(
+      width: min(visible.width, max(640, logical.width * scale)),
+      height: min(max(1, visible.height - chrome), max(400, logical.height * scale)))
+    window.contentMinSize = minimum
+    let current = window.contentLayoutRect.size
+    if current.width < minimum.width || current.height < minimum.height {
+      window.setContentSize(
+        NSSize(
+          width: max(current.width, minimum.width), height: max(current.height, minimum.height)))
+      if let visible = window.screen?.visibleFrame {
+        let frame = window.frame
+        window.setFrameOrigin(
+          NSPoint(
+            x: max(visible.minX, min(frame.minX, visible.maxX - frame.width)),
+            y: max(visible.minY, min(frame.minY, visible.maxY - frame.height))))
+      }
+    }
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {

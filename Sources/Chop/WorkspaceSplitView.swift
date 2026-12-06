@@ -97,7 +97,8 @@ final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
 
   private var canFitFileTree: Bool {
     guard let screen = window?.screen else { return true }
-    return max(400, workspaceMinimum.width) + Self.fileTreeMinimumWidth + 1
+    let width = max(400, workspaceMinimum.width) + Self.fileTreeMinimumWidth + 1
+    return convert(NSRect(x: 0, y: 0, width: width, height: 1), to: nil).width
       <= screen.visibleFrame.width
   }
 

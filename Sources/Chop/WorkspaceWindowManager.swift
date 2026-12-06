@@ -4,6 +4,8 @@ import ChopCore
 @MainActor
 final class WorkspaceWindowManager {
   private let engine: TerminalEngine
+  private let zoomDefaults: UserDefaults
+  private(set) var zoom: WorkspaceZoom
   private let defaultsForWindow: (UUID) -> UserDefaults
   private let clearDefaultsForWindow: (UUID) -> Void
   private(set) var windows: [UUID: WorkspaceWindowController] = [:]
@@ -58,7 +60,7 @@ final class WorkspaceWindowManager {
   }
 
   init(
-    engine: TerminalEngine,
+    engine: TerminalEngine, zoomDefaults: UserDefaults = .standard,
     clearDefaultsForWindow: @escaping (UUID) -> Void = {
       UserDefaults.standard.removePersistentDomain(
         forName: "com.safethecode.chop.window.\($0.uuidString)")
@@ -68,6 +70,8 @@ final class WorkspaceWindowManager {
     }
   ) {
     self.engine = engine
+    self.zoomDefaults = zoomDefaults
+    zoom = WorkspaceZoom.load(from: zoomDefaults)
     self.defaultsForWindow = defaultsForWindow
     self.clearDefaultsForWindow = clearDefaultsForWindow
   }
@@ -112,7 +116,8 @@ final class WorkspaceWindowManager {
     }
     let controller = WorkspaceWindowController(
       engine: engine, id: id, snapshot: snapshot?.workspace, projectDirectory: path,
-      defaults: defaults)
+      defaults: defaults, zoom: zoom)
+    controller.onZoomRequested = { [weak self] action in self?.changeZoom(action) }
     let previous = active?.window
     windows[id] = controller
     order.append(id)
@@ -154,6 +159,14 @@ final class WorkspaceWindowManager {
     controller.showWindow(nil)
     if controller.window?.isMiniaturized == true { controller.window?.deminiaturize(nil) }
     controller.window?.makeKeyAndOrderFront(nil)
+  }
+
+  func changeZoom(_ action: WorkspaceZoom.Action) {
+    let next = zoom.changing(action)
+    guard next != zoom else { return }
+    zoom = next
+    zoom.save(to: zoomDefaults)
+    for controller in windows.values { controller.applyZoom(zoom) }
   }
 
   private func remove(_ id: UUID) {
