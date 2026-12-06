@@ -193,6 +193,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
   @objc private func webZoomIn() { workspaceWindow?.pane.browser?.changeZoom(by: 0.25) }
   @objc private func webZoomOut() { workspaceWindow?.pane.browser?.changeZoom(by: -0.25) }
   @objc private func webResetZoom() { workspaceWindow?.pane.browser?.resetZoom() }
+  @objc private func increaseWorkspaceZoom() { windowManager.changeZoom(.increase) }
+  @objc private func decreaseWorkspaceZoom() { windowManager.changeZoom(.decrease) }
+  @objc private func resetWorkspaceZoom() { windowManager.changeZoom(.reset) }
   @objc private func openWebInBrowser() { workspaceWindow?.pane.browser?.openInBrowser() }
   @objc private func closeTerminal() { workspaceWindow?.workspace.requestCloseFocused() }
   @objc private func splitRight() { workspaceWindow?.workspace.splitRight() }
@@ -247,6 +250,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     guard let workspace = workspaceWindow?.workspace, workspaceWindow?.window?.isVisible == true
     else { return false }
     switch menuItem.action {
+    case #selector(increaseWorkspaceZoom): return windowManager.zoom.canIncrease
+    case #selector(decreaseWorkspaceZoom): return windowManager.zoom.canDecrease
     case #selector(findTerminalOutput): return workspace.focusedPane.terminal != nil
     case #selector(findNextOutput), #selector(findPreviousOutput):
       return workspace.focusedPane.searchView?.matches.isEmpty == false
@@ -393,9 +398,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
       ("새로고침", #selector(reloadWebPage), "r", .command),
       ("뒤로", #selector(webBack), "[", .command),
       ("앞으로", #selector(webForward), "]", .command),
-      ("웹페이지 확대", #selector(webZoomIn), "=", .command),
-      ("웹페이지 축소", #selector(webZoomOut), "-", .command),
-      ("웹페이지 원래 크기", #selector(webResetZoom), "0", .command),
+      ("웹페이지 확대", #selector(webZoomIn), "=", [.command, .option]),
+      ("웹페이지 축소", #selector(webZoomOut), "-", [.command, .option]),
+      ("웹페이지 원래 크기", #selector(webResetZoom), "0", [.command, .option]),
       ("브라우저에서 열기", #selector(openWebInBrowser), "", .command),
     ] {
       let item = webMenu.addItem(withTitle: title, action: action, keyEquivalent: key)
@@ -449,6 +454,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     let viewItem = NSMenuItem()
     let viewMenu = NSMenu(title: "보기")
+    for (title, action, key) in [
+      ("화면 확대", #selector(increaseWorkspaceZoom), "+"),
+      ("화면 축소", #selector(decreaseWorkspaceZoom), "-"),
+      ("화면 원래 크기", #selector(resetWorkspaceZoom), "0"),
+    ] {
+      let item = viewMenu.addItem(withTitle: title, action: action, keyEquivalent: key)
+      item.target = self
+    }
+    viewMenu.addItem(.separator())
     for mode in AppearanceMode.allCases {
       let item = viewMenu.addItem(
         withTitle: mode.title, action: #selector(chooseAppearance(_:)), keyEquivalent: "")

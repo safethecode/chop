@@ -97,7 +97,8 @@ final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
 
   private var canFitFileTree: Bool {
     guard let screen = window?.screen else { return true }
-    return max(400, workspaceMinimum.width) + Self.fileTreeMinimumWidth + 1
+    let width = max(400, workspaceMinimum.width) + Self.fileTreeMinimumWidth + 1
+    return convert(NSRect(x: 0, y: 0, width: width, height: 1), to: nil).width
       <= screen.visibleFrame.width
   }
 
@@ -157,10 +158,11 @@ final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
     let gap = min(dividerThickness, bounds.width)
     let available = max(0, bounds.width - gap)
     let minimumLeft = max(400, workspaceMinimum.width)
-    let width =
+    let preferredWidth =
       available >= minimumLeft + Self.fileTreeMinimumWidth
       ? min(max(Self.fileTreeMinimumWidth, browserWidth), available - minimumLeft)
       : min(browserWidth, available * 0.4)
+    let width = min(available, max(Self.fileTreeMinimumWidth, preferredWidth))
     canvas.frame = NSRect(x: 0, y: 0, width: available - width, height: bounds.height)
     fileBrowser.frame = NSRect(
       x: available - width + gap, y: 0, width: width, height: bounds.height)
@@ -181,12 +183,17 @@ final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
   func splitView(
     _ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat,
     ofSubviewAt dividerIndex: Int
-  ) -> CGFloat { max(400, workspaceMinimum.width) }
+  ) -> CGFloat {
+    let available = max(0, bounds.width - dividerThickness)
+    let fullMinimum = max(400, workspaceMinimum.width)
+    return available >= fullMinimum + Self.fileTreeMinimumWidth
+      ? fullMinimum : min(400, max(0, available - Self.fileTreeMinimumWidth))
+  }
 
   func splitView(
     _ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat,
     ofSubviewAt dividerIndex: Int
-  ) -> CGFloat { bounds.width - Self.fileTreeMinimumWidth - dividerThickness }
+  ) -> CGFloat { max(0, bounds.width - Self.fileTreeMinimumWidth - dividerThickness) }
 
   func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { false }
 }
