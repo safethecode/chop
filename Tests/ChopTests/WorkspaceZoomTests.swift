@@ -182,6 +182,38 @@ import Testing
 }
 
 @MainActor
+@Test func workspaceZoomRefreshesScreenMinimumAndKeepsTheFileTreeReadable() throws {
+  _ = NSApplication.shared
+  let suite = "chop-zoom-screen-\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defaults.set(FileManager.default.temporaryDirectory.path, forKey: "fileTreeRootPath")
+  defer { defaults.removePersistentDomain(forName: suite) }
+  var screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+  let controller = WorkspaceWindowController(
+    engine: TerminalEngine(), defaults: defaults, visibleFrame: { _ in screen })
+  let window = try #require(controller.window)
+  defer { window.orderOut(nil) }
+  controller.applyZoom(WorkspaceZoom(percent: 150))
+  #expect(window.contentMinSize.width == 1335)
+  for width: CGFloat in [1280, 1024] {
+    screen.size.width = width
+    controller.windowDidChangeScreen(
+      Notification(name: NSWindow.didChangeScreenNotification, object: window))
+    #expect(window.contentMinSize.width == width)
+    window.setContentSize(NSSize(width: width, height: 720))
+    controller.zoomView.layoutSubtreeIfNeeded()
+    #expect(controller.content.isFileTreeVisible)
+    #expect(controller.content.fileBrowser.frame.width >= WorkspaceSplitView.fileTreeMinimumWidth)
+    let split = controller.content
+    let minimum = split.splitView(split, constrainMinCoordinate: 0, ofSubviewAt: 0)
+    let maximum = split.splitView(split, constrainMaxCoordinate: split.bounds.width, ofSubviewAt: 0)
+    #expect(minimum <= maximum)
+    #expect(split.fileBrowser.frame.minX - split.dividerThickness >= minimum)
+  }
+  #expect(controller.zoomView.zoom.percent == 150)
+}
+
+@MainActor
 @Test func workspaceZoomKeepsNativeEditorsAndWebPageState() async throws {
   _ = NSApplication.shared
   let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

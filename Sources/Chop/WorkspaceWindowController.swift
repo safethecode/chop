@@ -8,6 +8,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
   let workspace: WorkspaceView
   let content: WorkspaceSplitView
   let zoomView: WorkspaceZoomView
+  private let visibleFrame: (NSWindow) -> NSRect?
   var pane: TerminalPaneView { workspace.focusedPane }
   var onClose: (() -> Void)?
   var onActivate: (() -> Void)?
@@ -16,10 +17,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
   init(
     engine: TerminalEngine, id: UUID = UUID(), snapshot: WorkspaceSnapshot? = nil,
     projectDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path,
-    defaults: UserDefaults = .standard, zoom: WorkspaceZoom = WorkspaceZoom()
+    defaults: UserDefaults = .standard, zoom: WorkspaceZoom = WorkspaceZoom(),
+    visibleFrame: @escaping (NSWindow) -> NSRect? = { $0.screen?.visibleFrame }
   ) {
     self.id = id
     self.projectDirectory = projectDirectory
+    self.visibleFrame = visibleFrame
     workspace = WorkspaceView(
       engine: engine, snapshot: snapshot, initialDirectory: projectDirectory)
     content = workspace.installFileBrowser(defaults: defaults)
@@ -56,7 +59,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
   private func updateMinimumSize(_ logical: CGSize) {
     guard let window else { return }
     let scale = zoomView.zoom.scale
-    let visible = window.screen?.visibleFrame.size ?? NSSize(width: 100_000, height: 100_000)
+    let visible = visibleFrame(window)?.size ?? NSSize(width: 100_000, height: 100_000)
     let chrome = window.frame.height - window.contentLayoutRect.height
     let minimum = NSSize(
       width: min(visible.width, max(640, logical.width * scale)),
@@ -67,7 +70,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
       window.setContentSize(
         NSSize(
           width: max(current.width, minimum.width), height: max(current.height, minimum.height)))
-      if let visible = window.screen?.visibleFrame {
+      if let visible = visibleFrame(window) {
         let frame = window.frame
         window.setFrameOrigin(
           NSPoint(
@@ -92,6 +95,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
   func windowWillClose(_ notification: Notification) { onClose?() }
   func windowDidBecomeKey(_ notification: Notification) { onActivate?() }
+  func windowDidChangeScreen(_ notification: Notification) { content.refreshMinimumSize() }
   func windowDidUpdate(_ notification: Notification) {
     workspace.updateFocusFromResponder(window?.firstResponder)
   }
