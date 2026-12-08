@@ -116,12 +116,13 @@ final class WorkspaceWindowManager {
     }
     let controller = WorkspaceWindowController(
       engine: engine, id: id, snapshot: snapshot?.workspace, projectDirectory: path,
-      defaults: defaults, zoom: zoom)
+      name: snapshot?.name, defaults: defaults, zoom: zoom)
     controller.onZoomRequested = { [weak self] action in self?.changeZoom(action) }
     let previous = active?.window
     windows[id] = controller
     order.append(id)
     controller.workspace.onChange = { [weak self] in self?.onChange?() }
+    controller.onNameChange = { [weak self] in self?.onChange?() }
     controller.workspace.onAppearanceChangeRequested = { [weak self] mode in
       self?.onAppearanceChangeRequested?(mode)
     }
@@ -186,7 +187,7 @@ final class WorkspaceWindowManager {
         guard let controller = windows[id] else { return nil }
         return WorkspaceWindowSnapshot(
           id: id, projectDirectory: controller.projectDirectory,
-          workspace: controller.workspace.snapshot())
+          workspace: controller.workspace.snapshot(), name: controller.name)
       }, focusedWindowID: active?.id)
   }
 
