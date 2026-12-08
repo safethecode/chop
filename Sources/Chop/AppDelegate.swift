@@ -211,6 +211,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
   @objc private func swapDown() { workspaceWindow?.workspace.swapFocusedPane(.down) }
   @objc private func toggleZoom() { workspaceWindow?.workspace.toggleZoom() }
   @objc private func renamePane() { workspaceWindow?.workspace.requestRename() }
+  @objc private func renameWindow() {
+    guard let controller = workspaceWindow, controller.window === NSApp.keyWindow else { return }
+    controller.requestRename()
+  }
   @objc private func retrySave() { session.retrySave() }
   @objc private func toggleFileTree() { workspaceWindow?.content.toggleFileTree() }
   @objc private func chooseFileTreeFolder() {
@@ -250,6 +254,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     guard let workspace = workspaceWindow?.workspace, workspaceWindow?.window?.isVisible == true
     else { return false }
     switch menuItem.action {
+    case #selector(renameWindow):
+      return workspaceWindow?.window === NSApp.keyWindow
+        && workspaceWindow?.window?.attachedSheet == nil && NSApp.modalWindow == nil
     case #selector(increaseWorkspaceZoom): return windowManager.zoom.canIncrease
     case #selector(decreaseWorkspaceZoom): return windowManager.zoom.canDecrease
     case #selector(findTerminalOutput): return workspace.focusedPane.terminal != nil
@@ -482,6 +489,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     let windowItem = NSMenuItem()
     let windowMenu = NSMenu(title: "윈도우")
+    let rename = windowMenu.addItem(
+      withTitle: "이름 바꾸기…", action: #selector(renameWindow), keyEquivalent: "r")
+    rename.keyEquivalentModifierMask = [.command, .option]
+    rename.target = self
+    windowMenu.addItem(.separator())
     windowMenu.addItem(
       withTitle: "최소화",
       action: #selector(NSWindow.performMiniaturize(_:)),

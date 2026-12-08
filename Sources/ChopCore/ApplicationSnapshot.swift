@@ -4,11 +4,23 @@ public struct WorkspaceWindowSnapshot: Codable, Equatable, Sendable {
   public let id: UUID
   public let projectDirectory: String
   public let workspace: WorkspaceSnapshot
+  public let name: String?
 
-  public init(id: UUID, projectDirectory: String, workspace: WorkspaceSnapshot) {
+  public init(id: UUID, projectDirectory: String, workspace: WorkspaceSnapshot, name: String? = nil)
+  {
     self.id = id
     self.projectDirectory = projectDirectory
     self.workspace = workspace
+    self.name = name
+  }
+
+  public static func isValidName(_ name: String) -> Bool {
+    !name.isEmpty && name.count <= 64
+      && name == name.trimmingCharacters(in: .whitespacesAndNewlines)
+      && !name.unicodeScalars.contains {
+        CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0)
+          || $0.properties.generalCategory == .format
+      }
   }
 }
 
@@ -31,6 +43,9 @@ public struct ApplicationSnapshot: Codable, Equatable, Sendable {
     else { throw SnapshotError.invalid }
     for window in windows {
       try window.workspace.validate()
+      if let name = window.name, !WorkspaceWindowSnapshot.isValidName(name) {
+        throw SnapshotError.invalid
+      }
       let path = window.projectDirectory
       guard path.hasPrefix("/"), path.utf8.count <= 4096, !path.contains("\0") else {
         throw SnapshotError.invalid
