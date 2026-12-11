@@ -9,7 +9,10 @@ final class TerminalPaneView: NSView {
   private(set) var terminal: TerminalView?
   private(set) var browser: WebPreviewView?
   private(set) var searchView: TerminalSearchView?
-  var workingDirectory: String
+  var unresolvedDirectory: String?
+  var workingDirectory: String {
+    didSet { if oldValue != workingDirectory { unresolvedDirectory = nil } }
+  }
   var name: String {
     didSet {
       updateHeader()
@@ -201,7 +204,44 @@ final class TerminalPaneView: NSView {
     }
     do {
       if let missing = resolveWorkingDirectory() { onDirectoryFallback?(missing) }
-      try startTerminal(command: nil)
+      layoutSubtreeIfNeeded()
+      let view = try TerminalView(
+        engine: engine, workingDirectory: workingDirectory, frame: body.bounds)
+      terminal = view
+      view.onExit = { [weak self, weak view] in
+        guard let self, let view, self.terminal === view else { return }
+        self.closeTerminal()
+      }
+      view.onFocus = { [weak self] in self?.onFocus?() }
+      view.onMetadataChange = { [weak self] in
+        guard let self, let terminal = self.terminal else { return }
+        self.workingDirectory = terminal.workingDirectory
+        self.updateHeader()
+        self.onChange?()
+      }
+      view.onLocalServersChange = { [weak self] in
+        self?.updateServerDisplay()
+        self?.onLocalServersChange?()
+      }
+      view.onActivityChange = { [weak self] in
+        guard let self else { return }
+        statusView.update(programStatus, mode: engine.appearanceMode)
+        onActivityChange?()
+      }
+      body.addSubview(view)
+      view.translatesAutoresizingMaskIntoConstraints = false
+      NSLayoutConstraint.activate([
+        view.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+        view.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+        view.topAnchor.constraint(equalTo: body.topAnchor),
+        view.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+      ])
+      body.addSubview(openButton, positioned: .above, relativeTo: view)
+      updateAddButton()
+      errorLabel.isHidden = true
+      updateHeader()
+      focus()
+      onChange?()
     } catch {
       errorLabel.stringValue = error.localizedDescription
       errorLabel.isHidden = false
@@ -217,54 +257,11 @@ final class TerminalPaneView: NSView {
       && !terminal.needsConfirmClose
   }
 
-  func openCodex(command: String) throws {
-    guard canResumeCodexInPlace else { throw CodexResume.Failure.noSpace }
-    try startTerminal(command: command)
-  }
-
-  private func startTerminal(command: String?) throws {
-    layoutSubtreeIfNeeded()
-    let view = try TerminalView(
-      engine: engine, workingDirectory: workingDirectory, frame: body.bounds, command: command)
-    closeSearch(restoreFocus: false)
-    let previous = terminal
-    terminal = view
-    previous?.close()
-    previous?.removeFromSuperview()
-    view.onExit = { [weak self, weak view] in
-      guard let self, let view, self.terminal === view else { return }
-      self.closeTerminal()
-    }
-    view.onFocus = { [weak self] in self?.onFocus?() }
-    view.onMetadataChange = { [weak self] in
-      guard let self, let terminal = self.terminal else { return }
-      self.workingDirectory = terminal.workingDirectory
-      self.updateHeader()
-      self.onChange?()
-    }
-    view.onLocalServersChange = { [weak self] in
-      self?.updateServerDisplay()
-      self?.onLocalServersChange?()
-    }
-    view.onActivityChange = { [weak self] in
-      guard let self else { return }
-      statusView.update(programStatus, mode: engine.appearanceMode)
-      onActivityChange?()
-    }
-    body.addSubview(view)
-    view.translatesAutoresizingMaskIntoConstraints = false
-    NSLayoutConstraint.activate([
-      view.leadingAnchor.constraint(equalTo: body.leadingAnchor),
-      view.trailingAnchor.constraint(equalTo: body.trailingAnchor),
-      view.topAnchor.constraint(equalTo: body.topAnchor),
-      view.bottomAnchor.constraint(equalTo: body.bottomAnchor),
-    ])
-    body.addSubview(openButton, positioned: .above, relativeTo: view)
-    updateAddButton()
-    errorLabel.isHidden = true
-    updateHeader()
-    focus()
-    onChange?()
+  func openCodex(command: String) async throws {
+    guard browser == nil else { throw CodexResume.Failure.webPane }
+    if terminal == nil { openTerminal() }
+    guard let terminal else { throw TerminalError.surface }
+    try await terminal.runCodexAtUntouchedPrompt(command)
   }
 
   func closeTerminal() {
@@ -332,7 +329,9 @@ final class TerminalPaneView: NSView {
         || !FileManager.default.isExecutableFile(atPath: workingDirectory)
     else { return nil }
     let missing = workingDirectory
+    let unresolved = unresolvedDirectory ?? missing
     workingDirectory = FileManager.default.homeDirectoryForCurrentUser.path
+    unresolvedDirectory = unresolved
     updateHeader()
     onChange?()
     return missing

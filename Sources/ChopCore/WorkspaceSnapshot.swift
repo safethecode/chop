@@ -9,10 +9,11 @@ public struct PaneSnapshot: Codable, Equatable, Sendable {
   public let wasRunning: Bool
   public let contentKind: PaneContentKind?
   public let webURL: String?
+  public let unresolvedDirectory: String?
 
   public init(
     id: UUID, name: String, workingDirectory: String, wasRunning: Bool,
-    contentKind: PaneContentKind? = nil, webURL: String? = nil
+    contentKind: PaneContentKind? = nil, webURL: String? = nil, unresolvedDirectory: String? = nil
   ) {
     self.id = id
     self.name = name
@@ -20,6 +21,7 @@ public struct PaneSnapshot: Codable, Equatable, Sendable {
     self.wasRunning = wasRunning
     self.contentKind = contentKind
     self.webURL = webURL
+    self.unresolvedDirectory = unresolvedDirectory
   }
 }
 
@@ -62,6 +64,10 @@ public struct WorkspaceSnapshot: Codable, Equatable, Sendable {
       paneIDs.contains(focusedID)
     else { throw SnapshotError.invalid }
     for pane in panes {
+      if let unresolved = pane.unresolvedDirectory {
+        guard unresolved.hasPrefix("/"), unresolved.utf8.count <= 4096, !unresolved.contains("\0")
+        else { throw SnapshotError.invalid }
+      }
       guard !pane.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
         pane.name.count <= 64,
         !pane.name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),

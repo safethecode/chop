@@ -50,7 +50,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 
   init(
     engine: TerminalEngine, workingDirectory: String,
-    frame: NSRect = NSRect(x: 0, y: 0, width: 800, height: 600), command: String? = nil
+    frame: NSRect = NSRect(x: 0, y: 0, width: 800, height: 600)
   ) throws {
     self.workingDirectory = workingDirectory
     super.init(
@@ -69,7 +69,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
     config.scale_factor = Double(NSScreen.main?.backingScaleFactor ?? 2)
     surface = workingDirectory.withCString {
       config.working_directory = $0
-      if let command = command ?? engine.command {
+      if let command = engine.command {
         return command.withCString {
           config.command = $0
           return ghostty_surface_new(app, &config)
@@ -85,6 +85,23 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("Use init(engine:workingDirectory:).") }
+
+  func runCodexAtUntouchedPrompt(_ command: String) async throws {
+    let clock = ContinuousClock()
+    let deadline = clock.now + .seconds(5)
+    while clock.now < deadline {
+      try Task.checkCancellation()
+      guard surface != nil else { throw CancellationError() }
+      guard !hasUserInput, !hasMarkedText() else { throw CodexResume.Failure.inputChanged }
+      if childPID > 0 && !needsConfirmClose {
+        insertText(command, replacementRange: NSRange(location: NSNotFound, length: 0))
+        sendMobileKey(.enter)
+        return
+      }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw CodexResume.Failure.shellNotReady
+  }
 
   func applyAppearance(_ mode: AppearanceMode) {
     appearance = mode.appearance

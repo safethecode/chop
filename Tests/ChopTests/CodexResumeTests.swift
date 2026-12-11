@@ -5,6 +5,100 @@ import Testing
 @testable import Chop
 
 @MainActor
+@Test func codexResumeCoalescesRepeatedRequestsWhileTheShellStarts() async throws {
+  let fixture = try CodexPaneFixture()
+  defer { fixture.close() }
+  fixture.workspace.startRestoredTerminals()
+  let source = fixture.workspace.focusedPane
+  let terminal = try #require(source.terminal)
+  try await codexWait { terminal.childPID > 0 && !terminal.needsConfirmClose }
+  terminal.insertText("KEEP_INPUT", replacementRange: NSRange(location: NSNotFound, length: 0))
+  let hold = fixture.root.appendingPathComponent("hold")
+  try Data().write(to: hold)
+  let launch = Task { try await fixture.workspace.resumeCodex(.latest, from: source.id) }
+  try await codexWait { !fixture.workspace.canResumeCodex }
+  let pendingID = fixture.workspace.focusedID
+  try await fixture.workspace.resumeCodex(.choose, from: source.id)
+  #expect(fixture.workspace.focusedID == pendingID)
+  #expect(fixture.workspace.panes.count == 4)
+  try FileManager.default.removeItem(at: hold)
+  try await launch.value
+  try await codexWait { fixture.log.contains("ARG=resume") }
+  #expect(fixture.log.components(separatedBy: "ARG=resume").count == 2)
+  #expect(fixture.log.contains("ARG=--last"))
+  #expect(source.terminal === terminal)
+}
+
+@MainActor
+@Test func codexResumeDoesNotAppendACommandWhenInputArrivesDuringStartup() async throws {
+  let fixture = try CodexPaneFixture()
+  defer { fixture.close() }
+  let hold = fixture.root.appendingPathComponent("hold")
+  try Data().write(to: hold)
+  fixture.workspace.startRestoredTerminals()
+  let terminal = try #require(fixture.workspace.focusedPane.terminal)
+  let launch = Task { try await terminal.runCodexAtUntouchedPrompt("SHOULD_NOT_RUN") }
+  await Task.yield()
+  terminal.insertText("KEEP_INPUT", replacementRange: NSRange(location: NSNotFound, length: 0))
+  do {
+    try await launch.value
+    Issue.record("A launch must not append its command to incoming input")
+  } catch { #expect(error as? CodexResume.Failure == .inputChanged) }
+  #expect(terminal.surface != nil)
+  #expect(fixture.log.isEmpty)
+  try FileManager.default.removeItem(at: hold)
+}
+
+@MainActor
+@Test func codexResumeKeepsBundledShellIntegrationAfterReturning() async throws {
+  let fixture = try CodexPaneFixture()
+  defer { fixture.close() }
+  fixture.workspace.startRestoredTerminals()
+  let initial = try #require(fixture.workspace.focusedPane.terminal)
+  try await codexWait { initial.childPID > 0 && !initial.needsConfirmClose }
+  try await fixture.workspace.resumeCodex(.latest)
+  try await codexWait { fixture.log.contains("ARG=--last") }
+  let terminal = try #require(fixture.workspace.focusedPane.terminal)
+  try fixture.enter(terminal)
+  try await codexWait { (terminal.outputSnapshot() ?? "").contains("CODEX_ENDED") }
+  terminal.insertText(
+    "cd '\(fixture.two.path)'", replacementRange: NSRange(location: NSNotFound, length: 0))
+  try fixture.enter(terminal)
+  try await codexWait {
+    terminal.workingDirectory == fixture.two.path && !terminal.needsConfirmClose
+  }
+  try await fixture.workspace.resumeCodex(.latest)
+  try await codexWait { fixture.log.contains("CWD=\(fixture.two.path)\n") }
+}
+
+@MainActor
+@Test func codexResumeDoesNotUseHomeAfterRestoringADeletedProjectTwice() async throws {
+  let fixture = try CodexPaneFixture()
+  defer { fixture.close() }
+  fixture.workspace.startRestoredTerminals()
+  let saved = fixture.workspace.snapshot()
+  fixture.workspace.closeAll()
+  try FileManager.default.removeItem(at: fixture.one)
+  fixture.install(snapshot: saved)
+  fixture.workspace.onMissingDirectories = { _ in }
+  fixture.workspace.startRestoredTerminals()
+  let store = SessionStore(fileURL: fixture.root.appendingPathComponent("missing-session.json"))
+  try store.save(fixture.workspace.snapshot())
+  let fallback = try #require(store.load().snapshot)
+  fixture.workspace.closeAll()
+  fixture.install(snapshot: fallback)
+  fixture.workspace.onMissingDirectories = { _ in }
+  fixture.workspace.startRestoredTerminals()
+  let terminal = try #require(fixture.workspace.focusedPane.terminal)
+  try await codexWait { terminal.childPID > 0 && !terminal.needsConfirmClose }
+  do {
+    try await fixture.workspace.resumeCodex(.latest)
+    Issue.record("A missing restored project must not resume a home-directory conversation")
+  } catch { #expect(error as? CodexResume.Failure == .invalidDirectory) }
+  #expect(fixture.log.isEmpty)
+}
+
+@MainActor
 @Test func codexResumeReusesAnUntouchedShellAndReturnsToIt() async throws {
   let fixture = try CodexPaneFixture()
   defer { fixture.close() }
@@ -12,10 +106,10 @@ import Testing
   let source = fixture.workspace.focusedPane
   let previous = try #require(source.terminal)
   try await codexWait { previous.childPID > 0 && !previous.needsConfirmClose }
-  try fixture.workspace.resumeCodex(.latest, from: source.id)
+  try await fixture.workspace.resumeCodex(.latest, from: source.id)
   let resumed = try #require(source.terminal)
-  #expect(resumed !== previous)
-  #expect(previous.surface == nil)
+  #expect(resumed === previous)
+  #expect(previous.surface != nil)
   #expect(fixture.workspace.focusedID == source.id)
   #expect(fixture.workspace.panes.count == 4)
   try await codexWait { fixture.log.contains("ARG=--last") }
@@ -55,7 +149,7 @@ func codexResumePreservesUnsubmittedInputAndUsesTheRequestedFolder(_ input: Stri
   }
   let empty = try #require(fixture.workspace.panes[fixture.workspace.layout.paneIDs[1]])
   empty.workingDirectory = fixture.two.path
-  try fixture.workspace.resumeCodex(.choose, from: source.id)
+  try await fixture.workspace.resumeCodex(.choose, from: source.id)
   #expect(source.terminal === original)
   #expect(fixture.workspace.focusedPane === empty)
   #expect(empty.workingDirectory == fixture.one.path)
@@ -67,21 +161,21 @@ func codexResumePreservesUnsubmittedInputAndUsesTheRequestedFolder(_ input: Stri
 
 @MainActor
 @Test func codexResumePreservesARunningJobAndEnforcesThePaneLimit() async throws {
-  let fixture = try CodexPaneFixture(command: "/bin/cat")
+  let fixture = try CodexPaneFixture(initialJob: true)
   defer { fixture.close() }
   fixture.workspace.startRestoredTerminals()
   let source = fixture.workspace.focusedPane
   let original = try #require(source.terminal)
   try await codexWait { original.childPID > 0 && original.needsConfirmClose }
-  try fixture.workspace.resumeCodex(.latest, from: source.id)
+  try await fixture.workspace.resumeCodex(.latest, from: source.id)
   #expect(source.terminal === original)
   #expect(fixture.workspace.focusedID != source.id)
   try await codexWait { fixture.log.contains("ARG=--last") }
   while fixture.workspace.canAddTerminal { fixture.workspace.addTerminal() }
   let identities = fixture.workspace.panes.mapValues { $0.terminal }
   #expect(fixture.workspace.panes.count == 16)
-  #expect(throws: CodexResume.Failure.noSpace) {
-    try fixture.workspace.resumeCodex(.latest, from: source.id)
+  await #expect(throws: CodexResume.Failure.noSpace) {
+    try await fixture.workspace.resumeCodex(.latest, from: source.id)
   }
   #expect(fixture.workspace.panes.count == 16)
   for (id, terminal) in identities { #expect(fixture.workspace.panes[id]?.terminal === terminal) }
@@ -94,7 +188,7 @@ func codexResumePreservesUnsubmittedInputAndUsesTheRequestedFolder(_ input: Stri
   fixture.workspace.startRestoredTerminals()
   let first = try #require(fixture.workspace.focusedPane.terminal)
   try await codexWait { first.childPID > 0 && !first.needsConfirmClose }
-  try fixture.workspace.resumeCodex(.latest)
+  try await fixture.workspace.resumeCodex(.latest)
   try await codexWait { fixture.log.contains("CWD=\(fixture.one.path)\n") }
   fixture.workspace.focusedPane.closeTerminal()
   fixture.workspace.focusedPane.workingDirectory = fixture.two.path
@@ -109,7 +203,7 @@ func codexResumePreservesUnsubmittedInputAndUsesTheRequestedFolder(_ input: Stri
   let restored = try #require(fixture.workspace.focusedPane.terminal)
   try await codexWait { restored.childPID > 0 && !restored.needsConfirmClose }
   #expect(fixture.workspace.isTabbed)
-  try fixture.workspace.resumeCodex(.latest)
+  try await fixture.workspace.resumeCodex(.latest)
   try await codexWait { fixture.log.contains("CWD=\(fixture.two.path)\n") }
   #expect(fixture.workspace.focusedPane.workingDirectory == fixture.two.path)
   #expect(fixture.workspace.isTabbed)
@@ -125,8 +219,8 @@ func codexResumePreservesUnsubmittedInputAndUsesTheRequestedFolder(_ input: Stri
   try await codexWait { previous.childPID > 0 && !previous.needsConfirmClose }
   let original = fixture.workspace.snapshot()
   try FileManager.default.removeItem(at: fixture.one)
-  #expect(throws: CodexResume.Failure.invalidDirectory) {
-    try fixture.workspace.resumeCodex(.latest)
+  await #expect(throws: CodexResume.Failure.invalidDirectory) {
+    try await fixture.workspace.resumeCodex(.latest)
   }
   #expect(fixture.workspace.layout == original.layout)
   #expect(source.terminal === previous)
@@ -135,8 +229,8 @@ func codexResumePreservesUnsubmittedInputAndUsesTheRequestedFolder(_ input: Stri
   source.workingDirectory = fixture.one.path
   source.openWebPage(nil)
   let browser = try #require(source.browser)
-  #expect(throws: CodexResume.Failure.webPane) {
-    try fixture.workspace.resumeCodex(.latest)
+  await #expect(throws: CodexResume.Failure.webPane) {
+    try await fixture.workspace.resumeCodex(.latest)
   }
   #expect(source.browser === browser)
   #expect(fixture.workspace.layout == original.layout)
@@ -154,7 +248,7 @@ private final class CodexPaneFixture {
     (try? String(contentsOf: root.appendingPathComponent("launches"), encoding: .utf8)) ?? ""
   }
 
-  init(command: String? = nil) throws {
+  init(initialJob: Bool = false) throws {
     _ = NSApplication.shared
     root = FileManager.default.temporaryDirectory.appendingPathComponent(
       "chop-codex-panes-\(UUID())")
@@ -173,21 +267,30 @@ private final class CodexPaneFixture {
     printf 'CODEX_ENDED\\n'
     """.write(to: codex, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: codex.path)
+    let initial =
+      initialJob
+      ? "if [[ ! -f '\(root.path)/started' ]]; then : > '\(root.path)/started'; /bin/cat; fi\n" : ""
     try """
     export PATH='\(root.path)':/usr/bin:/bin
     PROMPT='CHOP_READY> '
-    precmd() { printf '\\e]133;A\\a'; }
-    preexec() { printf '\\e]133;C\\a'; }
+    while [[ -f '\(root.path)/hold' ]]; do /bin/sleep 0.02; done
+    \(initial)
 
     """.write(
       to: root.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
     engine = TerminalEngine(
       clipboard: { nil },
-      command: command ?? "/usr/bin/env 'ZDOTDIR=\(root.path)' /bin/zsh -i")
+      command: "/bin/zsh -i")
     let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent("build/release/Chop.app/Contents/Resources")
-    try engine.start(resources: resources)
+    let isolatedResources = root.appendingPathComponent("resources")
+    try FileManager.default.copyItem(at: resources, to: isolatedResources)
+    let config = isolatedResources.appendingPathComponent("terminal.conf")
+    let text = try String(contentsOf: config, encoding: .utf8)
+    try (text + "\nenv = GHOSTTY_ZSH_ZDOTDIR=\(root.path)\n").write(
+      to: config, atomically: true, encoding: .utf8)
+    try engine.start(resources: isolatedResources)
     window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720), styleMask: [.titled],
       backing: .buffered, defer: false)
@@ -197,12 +300,14 @@ private final class CodexPaneFixture {
   }
 
   func install(snapshot: WorkspaceSnapshot? = nil) {
-    let directory = root.path
     workspace = WorkspaceView(
       engine: engine, snapshot: snapshot, initialDirectory: one.path,
       codexCommand: { path, mode in
-        let command = try CodexResume.command(directory: path, mode: mode, shell: "/bin/zsh")
-        return "/usr/bin/env 'ZDOTDIR=\(directory)' " + command
+        let launcher = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+          .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(
+            "Resources/codex-resume.sh")
+        let command = try CodexResume.command(directory: path, mode: mode, launcher: launcher.path)
+        return command
       })
     window.contentView = workspace
     workspace.layoutSubtreeIfNeeded()

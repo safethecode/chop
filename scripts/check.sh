@@ -9,6 +9,7 @@ xcrun swift-format lint --strict --recursive Package.swift Sources Tests scripts
 for script in scripts/*.sh; do
   bash -n "$script"
 done
+sh -n Resources/codex-resume.sh
 plutil -lint Resources/Info.plist
 xcrun swift scripts/check-system-services.swift
 "$script_directory/build-app.sh" release

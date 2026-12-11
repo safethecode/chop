@@ -55,6 +55,7 @@ final class WorkspaceView: NSView {
   private var restoredRunningIDs: [UUID] = []
   private var restoredWebPanes: [(id: UUID, url: URL?)] = []
   private let dragGroupID = UUID()
+  private var pendingCodexPaneID: UUID?
   private let codexCommand: (String, CodexResume.Mode) throws -> String
 
   init(
@@ -62,7 +63,7 @@ final class WorkspaceView: NSView {
     codexCommand: @escaping (String, CodexResume.Mode) throws -> String = { directory, mode in
       try CodexResume.command(
         directory: directory, mode: mode,
-        shell: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
+        launcher: Bundle.main.resourceURL?.appendingPathComponent("codex-resume.sh").path ?? "")
     }
   ) {
     self.engine = engine
@@ -93,6 +94,7 @@ final class WorkspaceView: NSView {
     for id in ids {
       let saved = valid?.panes.first { $0.id == id }
       addPane(id, directory: saved?.workingDirectory ?? initialDirectory, name: saved?.name)
+      panes[id]?.unresolvedDirectory = saved?.unresolvedDirectory
       if saved?.contentKind == .web {
         restoredWebPanes.append((id, saved?.webURL.flatMap(WebAddress.parse)))
       } else if saved?.wasRunning == true {
@@ -241,27 +243,38 @@ final class WorkspaceView: NSView {
   }
 
   var canResumeCodex: Bool {
-    focusedPane.browser == nil && (focusedPane.canResumeCodexInPlace || canAddTerminal)
+    pendingCodexPaneID == nil && focusedPane.browser == nil
+      && (focusedPane.canResumeCodexInPlace || canAddTerminal)
   }
 
   func requestCodexResume(_ mode: CodexResume.Mode, from id: UUID? = nil) {
-    do {
-      try resumeCodex(mode, from: id)
-    } catch {
-      let alert = NSAlert()
-      alert.messageText = "Codex를 이어갈 수 없어요"
-      alert.informativeText = error.localizedDescription
-      alert.addButton(withTitle: "확인")
-      alert.runModal()
+    Task { [weak self] in
+      guard let self else { return }
+      do {
+        try await resumeCodex(mode, from: id)
+      } catch is CancellationError {
+        return
+      } catch {
+        guard window != nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Codex를 이어갈 수 없어요"
+        alert.informativeText = error.localizedDescription
+        alert.addButton(withTitle: "확인")
+        alert.runModal()
+      }
     }
   }
 
-  func resumeCodex(_ mode: CodexResume.Mode, from id: UUID? = nil) throws {
+  func resumeCodex(_ mode: CodexResume.Mode, from id: UUID? = nil) async throws {
+    if let pendingCodexPaneID {
+      activatePane(pendingCodexPaneID)
+      return
+    }
     guard let source = panes[id ?? focusedID], source.browser == nil else {
       throw CodexResume.Failure.webPane
     }
-    let directory = source.terminal?.workingDirectory ?? source.workingDirectory
-    // Validate before allocating a pane or changing any existing surface.
+    let directory =
+      source.unresolvedDirectory ?? source.terminal?.workingDirectory ?? source.workingDirectory
     let command = try codexCommand(directory, mode)
     let target: TerminalPaneView
     if source.canResumeCodexInPlace {
@@ -270,15 +283,11 @@ final class WorkspaceView: NSView {
       guard let empty = prepareContentPane() else { throw CodexResume.Failure.noSpace }
       target = empty
     }
-    let previousDirectory = target.workingDirectory
-    target.workingDirectory = directory
-    do {
-      try target.openCodex(command: command)
-    } catch {
-      target.workingDirectory = previousDirectory
-      throw error
-    }
+    pendingCodexPaneID = target.id
+    defer { pendingCodexPaneID = nil }
+    if target.terminal == nil { target.workingDirectory = directory }
     activatePane(target.id)
+    try await target.openCodex(command: command)
   }
 
   @objc func addWebPage() { openWebPreview(nil) }
@@ -413,7 +422,7 @@ final class WorkspaceView: NSView {
         return PaneSnapshot(
           id: id, name: pane.name, workingDirectory: pane.workingDirectory,
           wasRunning: pane.terminal != nil, contentKind: pane.browser != nil ? .web : nil,
-          webURL: pane.browser?.url?.absoluteString)
+          webURL: pane.browser?.url?.absoluteString, unresolvedDirectory: pane.unresolvedDirectory)
       }, focusedID: focusedID, tabbed: isTabbed ? true : nil)
   }
 

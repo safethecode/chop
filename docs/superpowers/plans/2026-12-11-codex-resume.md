@@ -4,7 +4,7 @@
 
 **Goal:** 복원한 프로젝트에서 버튼으로 최근 Codex 대화 또는 세션 선택 목록을 연다.
 
-**Architecture:** 기존 작업 폴더와 Codex의 `resume` 명령을 사용한다. 안전하게 인용한 로그인 셸 명령을 새 Ghostty surface에 전달하며, 사용자가 입력하거나 실행 중인 surface는 보존한다. Codex 기록과 인증은 Codex가 관리한다.
+**Architecture:** 기존 작업 폴더와 Codex의 `resume` 명령을 사용한다. 안전하게 인용한 번들 실행 스크립트를 정상 로그인 셸의 빈 프롬프트에서 실행하며, 사용자가 입력하거나 실행 중인 surface는 보존한다. Codex 기록과 인증은 Codex가 관리한다.
 
 **Tech Stack:** Swift 6, AppKit, libghostty, macOS 14+, Swift Testing.
 
@@ -32,9 +32,9 @@
 
 **Files:** Create `Sources/ChopCore/CodexResume.swift`, `Tests/ChopCoreTests/CodexResumeTests.swift`.
 
-**Interfaces:** Produces `CodexResume.Mode` (`latest`, `choose`) and `CodexResume.command(directory: String, mode: Mode, shell: String) throws -> String`. Reject missing/unreadable directories and non-executable return shells before launch. A fixed `/bin/zsh -lic` bootstrap resolves Codex from the user's shell environment; a quoted `--cd` pins the request folder. Return to the specified login shell after Codex exits or is missing.
+**Interfaces:** Produces `CodexResume.Mode` (`latest`, `choose`) and `CodexResume.command(directory: String, mode: Mode, launcher: String) throws -> String`. Reject missing/unreadable directories and missing launcher resources before launch. A bundled POSIX launcher inherits PATH from the existing normal login shell; quoted paths and `--cd` pin the requested folder. The same parent shell continues after Codex exits or is missing.
 
-- [x] Write failing execution tests using a real temporary executable named `codex`, isolated `ZDOTDIR`, and an executable return-shell fixture. Assert actual argv/cwd, literal special-character paths, latest versus picker, fallback execution and retained failure output. Reject invalid paths.
+- [x] Write failing execution tests using a real temporary executable named `codex`, isolated `ZDOTDIR`, and the real bundled launcher. Assert actual argv/cwd, literal special-character paths, latest versus picker, fallback execution and retained failure output. Reject invalid paths.
 - [x] Run `swift test --no-parallel --filter codexResume` and observe missing-feature failure.
 - [x] Implement the interface with fixed command templates and literal argument quoting.
 - [x] Run the same filter; expect all new core tests to pass.
@@ -44,11 +44,11 @@
 
 **Files:** Modify `TerminalView.swift`, `TerminalPaneView.swift`, `WorkspaceView.swift`, `AppDelegate.swift`; create `Tests/ChopTests/CodexResumeTests.swift`.
 
-**Interfaces:** Task 1 command consumed by `WorkspaceView.resumeCodex(_:from:) throws`, defaulting to the focused pane. `TerminalView.init(..., command: String? = nil)` overrides only that surface. `TerminalView.hasUserInput` conservatively tracks input and IME. `TerminalPaneView.canResumeCodexInPlace` allows empty or untouched idle terminals; `openCodex(command:) throws` installs a new surface without dropping the old one on creation failure. Header and terminal menu invoke the same workspace operation.
+**Interfaces:** Task 1 command consumed by `WorkspaceView.resumeCodex(_:from:) async throws`, defaulting to the focused pane. `TerminalView.runCodexAtUntouchedPrompt(_:) async throws` waits for the normal shell and aborts on incoming input. `TerminalView.hasUserInput` conservatively tracks input and IME. `TerminalPaneView.canResumeCodexInPlace` allows empty or untouched idle terminals; `openCodex(command:) async throws` reuses that same normal shell, preserving its integration. Header and terminal menu invoke the same workspace operation.
 
 - [x] Write failing native tests with real Ghostty surfaces and a temporary Codex executable: fresh shell reuse, typed/IME/mobile-input preservation, running-task preservation, empty-pane folder override, full-workspace failure, web protection and restored/tabbed operation.
 - [x] Run `swift test --no-parallel --filter codexResume`; observe the missing native behavior.
-- [x] Add per-surface commands and conservative input tracking; share terminal installation to keep callbacks and cleanup correct.
+- [x] Add the bundled launcher and conservative input tracking; use the existing shell and keep cancellation, pending-request coalescing and cleanup correct.
 - [x] Add request routing, header history icon/context menu, and the two terminal menu entries. Validate and surface Korean errors before changing panes.
 - [x] Run the same filter and affected terminal/layout tests; expect passing native behavior.
 - [x] Commit integrated behavior, tests and the plan/spec status update together.
@@ -57,7 +57,18 @@
 
 **Files:** Update `README.md` usage; no generated build files committed.
 
-- [ ] Run `./scripts/check.sh`; inspect individual test outcomes and final summary, including known baseline failures.
+- [x] Run `./scripts/check.sh`; inspect individual test outcomes and final summary, including known baseline failures.
 - [ ] In a disposable app/session, exercise two project folders, latest/picker, app restart, shell return, narrow/light/dark/grid/tab UI. Use isolated executable fixtures where reopening a real user conversation would interfere with active work; identify that limit.
-- [ ] Perform a self-review and a fresh whole-branch review; fix material findings and run appropriate regression checks.
+- [x] Perform a self-review and a fresh whole-branch review; fix material findings and run appropriate regression checks.
 - [ ] Open a Korean-titled PR, inspect CI and reviews, merge only after successful CI, then update main.
+
+## Review corrections
+
+The initial zsh bootstrap was replaced after three failing regressions: preserve real bundled integration after Codex exits, inherit a non-zsh startup PATH, and retain unresolved restoration folders across another save/restart. The final flow types a fixed launcher command only at an untouched idle prompt; it preserves the same shell and uses Ghostty’s existing login-shell resolution. `PaneSnapshot.unresolvedDirectory` retains a missing project path until cwd changes.
+
+## Verification before PR
+
+- Release build, strict format, shell syntax, bundle signature and icon checks passed. The final full local run confirmed 98/110 tests before an existing WebKit test ended the host without a final summary.
+- All 14 Codex tests passed together before execution recovery, including the three review regressions. After recovery, a selected run passed the five command tests and five layout tests, but native terminal creation failed in both new and existing window/zoom tests (13 issues). These are recorded failures, not a successful rerun. Full macOS CI must pass before merge.
+- In the isolated packaged app, clicking the header icon launched the fixture with the requested project A directory and latest-session arguments; the four-pane layout remained intact. After recovery, the computer-use service could not find the test app window, so the remaining manual restart, second-project and appearance checks were not completed. Fixture execution does not verify a real saved user conversation or a Mac reboot.
+- Fresh agent review found three important issues, all reproduced and fixed. Final changes were also self-reviewed; this is not external human approval.
