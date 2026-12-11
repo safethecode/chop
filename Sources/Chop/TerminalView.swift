@@ -7,6 +7,7 @@ import GhosttyKit
 @MainActor
 final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   private(set) var surface: ghostty_surface_t?
+  private(set) var hasUserInput = false
   var onExit: (() -> Void)?
   var onFocus: (() -> Void)?
   var onMetadataChange: (() -> Void)?
@@ -84,6 +85,27 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("Use init(engine:workingDirectory:).") }
+
+  func runCodexAtUntouchedPrompt(_ command: String) async throws {
+    let clock = ContinuousClock()
+    let deadline = clock.now + .seconds(5)
+    while clock.now < deadline {
+      try Task.checkCancellation()
+      guard surface != nil else { throw CancellationError() }
+      guard !hasUserInput, !hasMarkedText() else { throw CodexResume.Failure.inputChanged }
+      if isIdleForCodex {
+        insertText(command, replacementRange: NSRange(location: NSNotFound, length: 0))
+        sendMobileKey(.enter)
+        return
+      }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw CodexResume.Failure.shellNotReady
+  }
+
+  var isIdleForCodex: Bool {
+    childPID > 0 && (!needsConfirmClose || TerminalPrompt.isReady(pid: childPID))
+  }
 
   func applyAppearance(_ mode: AppearanceMode) {
     appearance = mode.appearance
@@ -182,6 +204,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   func receiveMobileInput(_ input: MobileInput) throws {
     guard surface != nil, childPID > 0 else { throw MobileInputFailure.closed }
     guard !hasMarkedText(), textAccumulator == nil else { throw MobileInputFailure.busy }
+    hasUserInput = true
     if let text = input.text {
       // Reuse Ghostty's bracketed-paste handling without changing the system clipboard.
       mobilePaste = text
@@ -291,6 +314,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 
   override func keyDown(with event: NSEvent) {
     if copySelectionShortcut(event) { return }
+    hasUserInput = true
     acknowledgeActivity()
     let wasComposing = hasMarkedText()
     textAccumulator = []
@@ -402,6 +426,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   }
 
   override func mouseDown(with event: NSEvent) {
+    hasUserInput = true
     acknowledgeActivity()
     window?.makeFirstResponder(self)
     mouseMoved(with: event)
@@ -478,7 +503,10 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   }
 
   @objc func copy(_ sender: Any?) { performBinding("copy_to_clipboard") }
-  @objc func paste(_ sender: Any?) { performBinding("paste_from_clipboard") }
+  @objc func paste(_ sender: Any?) {
+    hasUserInput = true
+    performBinding("paste_from_clipboard")
+  }
   override func selectAll(_ sender: Any?) { performBinding("select_all") }
   override func scrollPageUp(_ sender: Any?) { performBinding("scroll_page_up") }
   override func scrollPageDown(_ sender: Any?) { performBinding("scroll_page_down") }
@@ -504,6 +532,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 
   func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
     markedText = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+    if !markedText.isEmpty { hasUserInput = true }
     if textAccumulator == nil { syncPreedit() }
   }
 
@@ -514,6 +543,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 
   func insertText(_ string: Any, replacementRange: NSRange) {
     let value = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+    if !value.isEmpty { hasUserInput = true }
     unmarkText()
     if textAccumulator != nil {
       textAccumulator?.append(value)

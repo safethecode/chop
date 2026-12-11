@@ -179,6 +179,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
   }
 
   @objc private func openTerminal() { workspaceWindow?.workspace.addTerminal() }
+  @objc private func resumeCodex() { workspaceWindow?.workspace.requestCodexResume(.latest) }
+  @objc private func chooseCodexSession() { workspaceWindow?.workspace.requestCodexResume(.choose) }
   @objc private func toggleActivityNotifications() {
     Task { [weak self] in await self?.activityNotifications.toggle() }
   }
@@ -263,6 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     case #selector(findNextOutput), #selector(findPreviousOutput):
       return workspace.focusedPane.searchView?.matches.isEmpty == false
     case #selector(openTerminal): return workspace.canAddTerminal
+    case #selector(resumeCodex), #selector(chooseCodexSession): return workspace.canResumeCodex
     case #selector(openWebPage): return workspace.canAddTerminal
     case #selector(focusWebAddress), #selector(reloadWebPage), #selector(webZoomIn),
       #selector(webZoomOut), #selector(webResetZoom), #selector(openWebInBrowser):
@@ -344,6 +347,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let close = terminalMenu.addItem(
       withTitle: "터미널 닫기", action: #selector(closeTerminal), keyEquivalent: "w")
     close.target = self
+    terminalMenu.addItem(.separator())
+    terminalMenu.addItem(
+      withTitle: "Codex 이어가기", action: #selector(resumeCodex), keyEquivalent: ""
+    ).target = self
+    terminalMenu.addItem(
+      withTitle: "다른 Codex 세션 선택…", action: #selector(chooseCodexSession), keyEquivalent: ""
+    ).target = self
     terminalMenu.addItem(.separator())
     for (title, action, key, modifiers) in [
       ("오른쪽으로 나누기", #selector(splitRight), "d", NSEvent.ModifierFlags.command),

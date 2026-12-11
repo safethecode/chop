@@ -55,11 +55,19 @@ final class WorkspaceView: NSView {
   private var restoredRunningIDs: [UUID] = []
   private var restoredWebPanes: [(id: UUID, url: URL?)] = []
   private let dragGroupID = UUID()
+  private var pendingCodexPaneID: UUID?
+  private let codexCommand: (String, CodexResume.Mode) throws -> String
 
   init(
-    engine: TerminalEngine, snapshot: WorkspaceSnapshot? = nil, initialDirectory: String? = nil
+    engine: TerminalEngine, snapshot: WorkspaceSnapshot? = nil, initialDirectory: String? = nil,
+    codexCommand: @escaping (String, CodexResume.Mode) throws -> String = { directory, mode in
+      try CodexResume.command(
+        directory: directory, mode: mode,
+        launcher: Bundle.main.resourceURL?.appendingPathComponent("codex-resume.sh").path ?? "")
+    }
   ) {
     self.engine = engine
+    self.codexCommand = codexCommand
     let valid = snapshot.flatMap { (try? $0.validate()) != nil ? $0 : nil }
     var ids = valid?.layout.paneIDs ?? (0..<4).map { _ in UUID() }
     // Upgrade the old blank single-pane start while retaining its name and cwd.
@@ -86,6 +94,7 @@ final class WorkspaceView: NSView {
     for id in ids {
       let saved = valid?.panes.first { $0.id == id }
       addPane(id, directory: saved?.workingDirectory ?? initialDirectory, name: saved?.name)
+      panes[id]?.unresolvedDirectory = saved?.unresolvedDirectory
       if saved?.contentKind == .web {
         restoredWebPanes.append((id, saved?.webURL.flatMap(WebAddress.parse)))
       } else if saved?.wasRunning == true {
@@ -163,6 +172,9 @@ final class WorkspaceView: NSView {
     pane.onLocalServersChange = { [weak self] in self?.refreshControls() }
     pane.onActivityChange = { [weak self] in self?.refreshControls() }
     pane.onWebPreviewRequested = { [weak self] url in self?.openWebPreview(url) }
+    pane.onCodexResumeRequested = { [weak self] mode in
+      self?.requestCodexResume(mode, from: id)
+    }
     pane.onSplitRequested = { [weak self] axis in self?.split(id, axis: axis) }
     pane.canSplit = { [weak self] axis in self?.canSplit(id, axis: axis) ?? false }
     pane.onRemoveRequested = { [weak self] in self?.removeEmptyPane(id) }
@@ -228,6 +240,57 @@ final class WorkspaceView: NSView {
 
   @objc func addTerminal() {
     prepareContentPane()?.openTerminal()
+  }
+
+  var canResumeCodex: Bool {
+    pendingCodexPaneID == nil && focusedPane.browser == nil
+      && (focusedPane.canResumeCodexInPlace || canAddTerminal)
+  }
+
+  func requestCodexResume(_ mode: CodexResume.Mode, from id: UUID? = nil) {
+    Task { [weak self] in
+      guard let self else { return }
+      do {
+        try await resumeCodex(mode, from: id)
+      } catch is CancellationError {
+        return
+      } catch {
+        guard window != nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Codex를 이어갈 수 없어요"
+        alert.informativeText = error.localizedDescription
+        alert.addButton(withTitle: "확인")
+        alert.runModal()
+      }
+    }
+  }
+
+  func resumeCodex(_ mode: CodexResume.Mode, from id: UUID? = nil) async throws {
+    if let pendingCodexPaneID {
+      activatePane(pendingCodexPaneID)
+      return
+    }
+    guard let source = panes[id ?? focusedID], source.browser == nil else {
+      throw CodexResume.Failure.webPane
+    }
+    let directory =
+      source.unresolvedDirectory ?? source.terminal?.workingDirectory ?? source.workingDirectory
+    let command = try codexCommand(directory, mode)
+    let target: TerminalPaneView
+    if source.canResumeCodexInPlace {
+      target = source
+    } else {
+      guard let empty = prepareContentPane() else { throw CodexResume.Failure.noSpace }
+      target = empty
+    }
+    pendingCodexPaneID = target.id
+    defer { pendingCodexPaneID = nil }
+    if target.terminal == nil {
+      target.workingDirectory = directory
+      if target !== source { target.unresolvedDirectory = nil }
+    }
+    activatePane(target.id)
+    try await target.openCodex(command: command)
   }
 
   @objc func addWebPage() { openWebPreview(nil) }
@@ -362,7 +425,7 @@ final class WorkspaceView: NSView {
         return PaneSnapshot(
           id: id, name: pane.name, workingDirectory: pane.workingDirectory,
           wasRunning: pane.terminal != nil, contentKind: pane.browser != nil ? .web : nil,
-          webURL: pane.browser?.url?.absoluteString)
+          webURL: pane.browser?.url?.absoluteString, unresolvedDirectory: pane.unresolvedDirectory)
       }, focusedID: focusedID, tabbed: isTabbed ? true : nil)
   }
 

@@ -9,7 +9,10 @@ final class TerminalPaneView: NSView {
   private(set) var terminal: TerminalView?
   private(set) var browser: WebPreviewView?
   private(set) var searchView: TerminalSearchView?
-  var workingDirectory: String
+  var unresolvedDirectory: String?
+  var workingDirectory: String {
+    didSet { if oldValue != workingDirectory { unresolvedDirectory = nil } }
+  }
   var name: String {
     didSet {
       updateHeader()
@@ -21,6 +24,7 @@ final class TerminalPaneView: NSView {
   var onActivityChange: (() -> Void)?
   var programStatus: ProgramStatus? { terminal?.programStatus }
   var onWebPreviewRequested: ((URL?) -> Void)?
+  var onCodexResumeRequested: ((CodexResume.Mode) -> Void)?
   var localServerURLs: [URL] { terminal?.localServerURLs ?? [] }
   var onFocus: (() -> Void)?
   var onSplitRequested: ((SplitAxis) -> Void)?
@@ -60,6 +64,9 @@ final class TerminalPaneView: NSView {
   private let pathLabel = NSTextField(labelWithString: "")
   private let serverButton = LocalServerButton()
   private let statusView = ProgramStatusView(frame: .zero)
+  private lazy var codexButton = ChopStyle.iconButton(
+    "clock.arrow.circlepath", label: "Codex 이어가기", target: self,
+    action: #selector(resumeCodex))
   private let errorLabel = NSTextField(wrappingLabelWithString: "")
   private var openButton: NSButton!
   private var closeButton: NSButton!
@@ -243,6 +250,19 @@ final class TerminalPaneView: NSView {
     }
   }
 
+  var canResumeCodexInPlace: Bool {
+    guard browser == nil else { return false }
+    guard let terminal else { return true }
+    return !terminal.hasUserInput && !terminal.hasMarkedText() && terminal.isIdleForCodex
+  }
+
+  func openCodex(command: String) async throws {
+    guard browser == nil else { throw CodexResume.Failure.webPane }
+    if terminal == nil { openTerminal() }
+    guard let terminal else { throw TerminalError.surface }
+    try await terminal.runCodexAtUntouchedPrompt(command)
+  }
+
   func closeTerminal() {
     closeSearch(restoreFocus: false)
     if let browser {
@@ -308,7 +328,9 @@ final class TerminalPaneView: NSView {
         || !FileManager.default.isExecutableFile(atPath: workingDirectory)
     else { return nil }
     let missing = workingDirectory
+    let unresolved = unresolvedDirectory ?? missing
     workingDirectory = FileManager.default.homeDirectoryForCurrentUser.path
+    unresolvedDirectory = unresolved
     updateHeader()
     onChange?()
     return missing
@@ -403,6 +425,8 @@ final class TerminalPaneView: NSView {
 
   @objc private func addRight() { onSplitRequested?(.horizontal) }
   @objc private func addDown() { onSplitRequested?(.vertical) }
+  @objc private func resumeCodex() { onCodexResumeRequested?(.latest) }
+  @objc private func chooseCodexSession() { onCodexResumeRequested?(.choose) }
 
   private func updateAddButton() {
     openButton.isHidden = isRunning && !isEditing
@@ -437,6 +461,14 @@ final class TerminalPaneView: NSView {
       .target = self
     header.menu = nameMenu
     titleButton.menu = nameMenu
+    let codexMenu = NSMenu()
+    codexMenu.addItem(withTitle: "Codex 이어가기", action: #selector(resumeCodex), keyEquivalent: "")
+      .target = self
+    codexMenu.addItem(
+      withTitle: "다른 Codex 세션 선택…", action: #selector(chooseCodexSession), keyEquivalent: ""
+    )
+    .target = self
+    codexButton.menu = codexMenu
     pathLabel.font = ChopStyle.font
     pathLabel.lineBreakMode = .byTruncatingMiddle
     pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -461,7 +493,7 @@ final class TerminalPaneView: NSView {
     }
     moveHandle.isHidden = true
     let row = ChopStyle.headerRow(views: [
-      moveHandle, titleButton, statusView, pathLabel, serverButton, zoomButton, close,
+      moveHandle, titleButton, statusView, pathLabel, serverButton, codexButton, zoomButton, close,
     ])
     header.addSubview(row)
     openButton = NSButton(
@@ -504,6 +536,7 @@ final class TerminalPaneView: NSView {
   }
 
   private func updateHeader() {
+    codexButton.isHidden = browser != nil
     statusView.update(programStatus, mode: engine.appearanceMode)
     updateServerDisplay()
     updateMoveHandle()
