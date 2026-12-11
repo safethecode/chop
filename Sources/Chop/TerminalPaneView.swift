@@ -253,8 +253,7 @@ final class TerminalPaneView: NSView {
   var canResumeCodexInPlace: Bool {
     guard browser == nil else { return false }
     guard let terminal else { return true }
-    return terminal.childPID > 0 && !terminal.hasUserInput && !terminal.hasMarkedText()
-      && !terminal.needsConfirmClose
+    return !terminal.hasUserInput && !terminal.hasMarkedText() && terminal.isIdleForCodex
   }
 
   func openCodex(command: String) async throws {

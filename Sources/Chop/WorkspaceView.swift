@@ -285,7 +285,10 @@ final class WorkspaceView: NSView {
     }
     pendingCodexPaneID = target.id
     defer { pendingCodexPaneID = nil }
-    if target.terminal == nil { target.workingDirectory = directory }
+    if target.terminal == nil {
+      target.workingDirectory = directory
+      if target !== source { target.unresolvedDirectory = nil }
+    }
     activatePane(target.id)
     try await target.openCodex(command: command)
   }

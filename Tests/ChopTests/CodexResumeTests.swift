@@ -5,6 +5,40 @@ import Testing
 @testable import Chop
 
 @MainActor
+@Test func codexResumeReusesBashWithoutAutomaticShellIntegration() async throws {
+  let fixture = try CodexPaneFixture(shell: "/bin/bash")
+  defer { fixture.close() }
+  fixture.workspace.startRestoredTerminals()
+  let source = fixture.workspace.focusedPane
+  let terminal = try #require(source.terminal)
+  try await codexWait { source.canResumeCodexInPlace }
+  #expect(terminal.needsConfirmClose)
+  try await fixture.workspace.resumeCodex(.latest)
+  #expect(source.terminal === terminal)
+  #expect(fixture.workspace.focusedID == source.id)
+  try await codexWait { fixture.log.contains("ARG=--last") }
+}
+
+@MainActor
+@Test func codexResumeClearsTheReusedEmptyPanesUnrelatedMissingDirectory() async throws {
+  let fixture = try CodexPaneFixture()
+  defer { fixture.close() }
+  fixture.workspace.startRestoredTerminals()
+  let source = fixture.workspace.focusedPane
+  let terminal = try #require(source.terminal)
+  try await codexWait { terminal.childPID > 0 && !terminal.needsConfirmClose }
+  terminal.insertText("KEEP_INPUT", replacementRange: NSRange(location: NSNotFound, length: 0))
+  let empty = try #require(fixture.workspace.panes[fixture.workspace.layout.paneIDs[1]])
+  empty.workingDirectory = source.workingDirectory
+  empty.unresolvedDirectory = fixture.root.appendingPathComponent("deleted-other-project").path
+  try await fixture.workspace.resumeCodex(.latest, from: source.id)
+  #expect(fixture.workspace.focusedPane === empty)
+  #expect(empty.unresolvedDirectory == nil)
+  #expect(
+    fixture.workspace.snapshot().panes.first { $0.id == empty.id }?.unresolvedDirectory == nil)
+}
+
+@MainActor
 @Test func codexResumeCoalescesRepeatedRequestsWhileTheShellStarts() async throws {
   let fixture = try CodexPaneFixture()
   defer { fixture.close() }
@@ -248,7 +282,7 @@ private final class CodexPaneFixture {
     (try? String(contentsOf: root.appendingPathComponent("launches"), encoding: .utf8)) ?? ""
   }
 
-  init(initialJob: Bool = false) throws {
+  init(initialJob: Bool = false, shell: String = "/bin/zsh -i") throws {
     _ = NSApplication.shared
     root = FileManager.default.temporaryDirectory.appendingPathComponent(
       "chop-codex-panes-\(UUID())")
@@ -273,14 +307,18 @@ private final class CodexPaneFixture {
     try """
     export PATH='\(root.path)':/usr/bin:/bin
     PROMPT='CHOP_READY> '
+    PS1='CHOP_READY> '
     while [[ -f '\(root.path)/hold' ]]; do /bin/sleep 0.02; done
     \(initial)
 
     """.write(
       to: root.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
+    try FileManager.default.copyItem(
+      at: root.appendingPathComponent(".zshrc"), to: root.appendingPathComponent(".bashrc"))
     engine = TerminalEngine(
       clipboard: { nil },
-      command: "/bin/zsh -i")
+      command: shell == "/bin/bash"
+        ? "/bin/bash --noprofile --norc -i" : shell)
     let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent("build/release/Chop.app/Contents/Resources")
@@ -288,7 +326,10 @@ private final class CodexPaneFixture {
     try FileManager.default.copyItem(at: resources, to: isolatedResources)
     let config = isolatedResources.appendingPathComponent("terminal.conf")
     let text = try String(contentsOf: config, encoding: .utf8)
-    try (text + "\nenv = GHOSTTY_ZSH_ZDOTDIR=\(root.path)\n").write(
+    let integration =
+      shell == "/bin/bash"
+      ? "\nshell-integration = none\nenv = PATH=\(root.path):/usr/bin:/bin\n" : ""
+    try (text + "\nenv = GHOSTTY_ZSH_ZDOTDIR=\(root.path)\n" + integration).write(
       to: config, atomically: true, encoding: .utf8)
     try engine.start(resources: isolatedResources)
     window = NSWindow(

@@ -93,7 +93,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
       try Task.checkCancellation()
       guard surface != nil else { throw CancellationError() }
       guard !hasUserInput, !hasMarkedText() else { throw CodexResume.Failure.inputChanged }
-      if childPID > 0 && !needsConfirmClose {
+      if isIdleForCodex {
         insertText(command, replacementRange: NSRange(location: NSNotFound, length: 0))
         sendMobileKey(.enter)
         return
@@ -101,6 +101,10 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
       try await Task.sleep(for: .milliseconds(20))
     }
     throw CodexResume.Failure.shellNotReady
+  }
+
+  var isIdleForCodex: Bool {
+    childPID > 0 && (!needsConfirmClose || TerminalPrompt.isReady(pid: childPID))
   }
 
   func applyAppearance(_ mode: AppearanceMode) {

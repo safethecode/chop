@@ -58,7 +58,7 @@
 **Files:** Update `README.md` usage; no generated build files committed.
 
 - [x] Run `./scripts/check.sh`; inspect individual test outcomes and final summary, including known baseline failures.
-- [ ] In a disposable app/session, exercise two project folders, latest/picker, app restart, shell return, narrow/light/dark/grid/tab UI. Use isolated executable fixtures where reopening a real user conversation would interfere with active work; identify that limit.
+- [x] In a disposable app/session, exercise two project folders, latest/picker, app restart, shell return, narrow/light/dark/grid/tab UI. Use isolated executable fixtures where reopening a real user conversation would interfere with active work; identify that limit.
 - [x] Perform a self-review and a fresh whole-branch review; fix material findings and run appropriate regression checks.
 - [ ] Open a Korean-titled PR, inspect CI and reviews, merge only after successful CI, then update main.
 
@@ -72,3 +72,15 @@ The initial zsh bootstrap was replaced after three failing regressions: preserve
 - All 14 Codex tests passed together before execution recovery, including the three review regressions. After recovery, a selected run passed the five command tests and five layout tests, but native terminal creation failed in both new and existing window/zoom tests (13 issues). These are recorded failures, not a successful rerun. Full macOS CI must pass before merge.
 - In the isolated packaged app, clicking the header icon launched the fixture with the requested project A directory and latest-session arguments; the four-pane layout remained intact. After recovery, the computer-use service could not find the test app window, so the remaining manual restart, second-project and appearance checks were not completed. Fixture execution does not verify a real saved user conversation or a Mac reboot.
 - Fresh agent review found three important issues, all reproduced and fixed. Final changes were also self-reviewed; this is not external human approval.
+
+## PR review corrections
+
+The initial CI run completed all 110 tests successfully. CodeRabbit then found two additional issues: shells without prompt marks could never become ready, and a repurposed empty pane retained its unrelated missing-folder marker. The latter was regraded as important because it prevents later resume from a valid project. Both were reproduced before correction.
+
+An idle check is shared by in-place selection and launch. Prompt marks remain the primary signal; the fallback checks a foreground shell with no child jobs or running threads and a terminal with canonical input and echo disabled. macOS login wrappers are limited to their single immediate shell child. Unknown states stay closed. It never reads terminal input or modifies the user's shell files. All 17 Codex tests passed together after these changes.
+
+## Final packaged app verification
+
+A fresh isolated bundle restored computer-use access. Header latest and terminal-menu picker actions both launched the requested project A fixture; project B launched with its own folder. The four-pane light layout (375-point panes) and dark tab layout were inspected. After quitting and restarting the app, the project B folder and focused window restored, no extra launch occurred automatically (three recorded launches remained three), and clicking resume produced the fourth launch in B. Codex fixture exit returned to the same parent shell. No real user conversation or Mac reboot was exercised.
+
+The final local check again passed build, lint, signing and all tests preceding the existing WebKit host exit. All 17 feature tests passed both independently and within that run. The final CI must include all 113 tests and its final summary.
