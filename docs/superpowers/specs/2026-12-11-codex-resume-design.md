@@ -46,4 +46,4 @@ Chop은 대화 내용이나 인증 정보를 별도로 저장하지 않는다.
 - [공식 CLI 재개 명령](https://learn.chatgpt.com/docs/developer-commands?surface=cli#codex-resume)
 - 현재 복원 구조: `WorkspaceView.startRestoredTerminals()`와 `PaneSnapshot.workingDirectory`.
 
-상태: 구현 전 설계 제안. 사용자 확인 대기.
+상태: 사용자가 “진행해”로 승인. 구현 진행.
