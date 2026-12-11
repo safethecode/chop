@@ -1,6 +1,6 @@
 # Codex 이어가기 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 복원한 프로젝트에서 버튼으로 최근 Codex 대화 또는 세션 선택 목록을 연다.
 
@@ -34,11 +34,11 @@
 
 **Interfaces:** Produces `CodexResume.Mode` (`latest`, `choose`) and `CodexResume.command(directory: String, mode: Mode, shell: String) throws -> String`. Reject missing/unreadable directories and non-executable return shells before launch. A fixed `/bin/zsh -lic` bootstrap resolves Codex from the user's shell environment; a quoted `--cd` pins the request folder. Return to the specified login shell after Codex exits or is missing.
 
-- [ ] Write failing execution tests using a real temporary executable named `codex`, isolated `ZDOTDIR`, and an executable return-shell fixture. Assert actual argv/cwd, literal special-character paths, latest versus picker, fallback execution and retained failure output. Reject invalid paths.
-- [ ] Run `swift test --no-parallel --filter codexResume` and observe missing-feature failure.
-- [ ] Implement the interface with fixed command templates and literal argument quoting.
-- [ ] Run the same filter; expect all new core tests to pass.
-- [ ] Commit command builder and its tests with a short Korean feature message.
+- [x] Write failing execution tests using a real temporary executable named `codex`, isolated `ZDOTDIR`, and an executable return-shell fixture. Assert actual argv/cwd, literal special-character paths, latest versus picker, fallback execution and retained failure output. Reject invalid paths.
+- [x] Run `swift test --no-parallel --filter codexResume` and observe missing-feature failure.
+- [x] Implement the interface with fixed command templates and literal argument quoting.
+- [x] Run the same filter; expect all new core tests to pass.
+- [x] Commit command builder and its tests with a short Korean feature message.
 
 ### Task 2: 현재 작업을 보존하는 버튼·메뉴 연결
 
@@ -46,12 +46,12 @@
 
 **Interfaces:** Task 1 command consumed by `WorkspaceView.resumeCodex(_:from:) throws`, defaulting to the focused pane. `TerminalView.init(..., command: String? = nil)` overrides only that surface. `TerminalView.hasUserInput` conservatively tracks input and IME. `TerminalPaneView.canResumeCodexInPlace` allows empty or untouched idle terminals; `openCodex(command:) throws` installs a new surface without dropping the old one on creation failure. Header and terminal menu invoke the same workspace operation.
 
-- [ ] Write failing native tests with real Ghostty surfaces and a temporary Codex executable: fresh shell reuse, typed/IME/mobile-input preservation, running-task preservation, empty-pane folder override, full-workspace failure, web protection and restored/tabbed operation.
-- [ ] Run `swift test --no-parallel --filter codexResume`; observe the missing native behavior.
-- [ ] Add per-surface commands and conservative input tracking; share terminal installation to keep callbacks and cleanup correct.
-- [ ] Add request routing, header history icon/context menu, and the two terminal menu entries. Validate and surface Korean errors before changing panes.
-- [ ] Run the same filter and affected terminal/layout tests; expect passing native behavior.
-- [ ] Commit integrated behavior, tests and the plan/spec status update together.
+- [x] Write failing native tests with real Ghostty surfaces and a temporary Codex executable: fresh shell reuse, typed/IME/mobile-input preservation, running-task preservation, empty-pane folder override, full-workspace failure, web protection and restored/tabbed operation.
+- [x] Run `swift test --no-parallel --filter codexResume`; observe the missing native behavior.
+- [x] Add per-surface commands and conservative input tracking; share terminal installation to keep callbacks and cleanup correct.
+- [x] Add request routing, header history icon/context menu, and the two terminal menu entries. Validate and surface Korean errors before changing panes.
+- [x] Run the same filter and affected terminal/layout tests; expect passing native behavior.
+- [x] Commit integrated behavior, tests and the plan/spec status update together.
 
 ### Task 3: 실제 앱 검증과 전달
 

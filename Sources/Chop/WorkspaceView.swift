@@ -55,11 +55,18 @@ final class WorkspaceView: NSView {
   private var restoredRunningIDs: [UUID] = []
   private var restoredWebPanes: [(id: UUID, url: URL?)] = []
   private let dragGroupID = UUID()
+  private let codexCommand: (String, CodexResume.Mode) throws -> String
 
   init(
-    engine: TerminalEngine, snapshot: WorkspaceSnapshot? = nil, initialDirectory: String? = nil
+    engine: TerminalEngine, snapshot: WorkspaceSnapshot? = nil, initialDirectory: String? = nil,
+    codexCommand: @escaping (String, CodexResume.Mode) throws -> String = { directory, mode in
+      try CodexResume.command(
+        directory: directory, mode: mode,
+        shell: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
+    }
   ) {
     self.engine = engine
+    self.codexCommand = codexCommand
     let valid = snapshot.flatMap { (try? $0.validate()) != nil ? $0 : nil }
     var ids = valid?.layout.paneIDs ?? (0..<4).map { _ in UUID() }
     // Upgrade the old blank single-pane start while retaining its name and cwd.
@@ -163,6 +170,9 @@ final class WorkspaceView: NSView {
     pane.onLocalServersChange = { [weak self] in self?.refreshControls() }
     pane.onActivityChange = { [weak self] in self?.refreshControls() }
     pane.onWebPreviewRequested = { [weak self] url in self?.openWebPreview(url) }
+    pane.onCodexResumeRequested = { [weak self] mode in
+      self?.requestCodexResume(mode, from: id)
+    }
     pane.onSplitRequested = { [weak self] axis in self?.split(id, axis: axis) }
     pane.canSplit = { [weak self] axis in self?.canSplit(id, axis: axis) ?? false }
     pane.onRemoveRequested = { [weak self] in self?.removeEmptyPane(id) }
@@ -228,6 +238,47 @@ final class WorkspaceView: NSView {
 
   @objc func addTerminal() {
     prepareContentPane()?.openTerminal()
+  }
+
+  var canResumeCodex: Bool {
+    focusedPane.browser == nil && (focusedPane.canResumeCodexInPlace || canAddTerminal)
+  }
+
+  func requestCodexResume(_ mode: CodexResume.Mode, from id: UUID? = nil) {
+    do {
+      try resumeCodex(mode, from: id)
+    } catch {
+      let alert = NSAlert()
+      alert.messageText = "Codex를 이어갈 수 없어요"
+      alert.informativeText = error.localizedDescription
+      alert.addButton(withTitle: "확인")
+      alert.runModal()
+    }
+  }
+
+  func resumeCodex(_ mode: CodexResume.Mode, from id: UUID? = nil) throws {
+    guard let source = panes[id ?? focusedID], source.browser == nil else {
+      throw CodexResume.Failure.webPane
+    }
+    let directory = source.terminal?.workingDirectory ?? source.workingDirectory
+    // Validate before allocating a pane or changing any existing surface.
+    let command = try codexCommand(directory, mode)
+    let target: TerminalPaneView
+    if source.canResumeCodexInPlace {
+      target = source
+    } else {
+      guard let empty = prepareContentPane() else { throw CodexResume.Failure.noSpace }
+      target = empty
+    }
+    let previousDirectory = target.workingDirectory
+    target.workingDirectory = directory
+    do {
+      try target.openCodex(command: command)
+    } catch {
+      target.workingDirectory = previousDirectory
+      throw error
+    }
+    activatePane(target.id)
   }
 
   @objc func addWebPage() { openWebPreview(nil) }

@@ -21,6 +21,7 @@ final class TerminalPaneView: NSView {
   var onActivityChange: (() -> Void)?
   var programStatus: ProgramStatus? { terminal?.programStatus }
   var onWebPreviewRequested: ((URL?) -> Void)?
+  var onCodexResumeRequested: ((CodexResume.Mode) -> Void)?
   var localServerURLs: [URL] { terminal?.localServerURLs ?? [] }
   var onFocus: (() -> Void)?
   var onSplitRequested: ((SplitAxis) -> Void)?
@@ -60,6 +61,9 @@ final class TerminalPaneView: NSView {
   private let pathLabel = NSTextField(labelWithString: "")
   private let serverButton = LocalServerButton()
   private let statusView = ProgramStatusView(frame: .zero)
+  private lazy var codexButton = ChopStyle.iconButton(
+    "clock.arrow.circlepath", label: "Codex 이어가기", target: self,
+    action: #selector(resumeCodex))
   private let errorLabel = NSTextField(wrappingLabelWithString: "")
   private var openButton: NSButton!
   private var closeButton: NSButton!
@@ -197,50 +201,70 @@ final class TerminalPaneView: NSView {
     }
     do {
       if let missing = resolveWorkingDirectory() { onDirectoryFallback?(missing) }
-      layoutSubtreeIfNeeded()
-      let view = try TerminalView(
-        engine: engine, workingDirectory: workingDirectory, frame: body.bounds)
-      terminal = view
-      view.onExit = { [weak self, weak view] in
-        guard let self, let view, self.terminal === view else { return }
-        self.closeTerminal()
-      }
-      view.onFocus = { [weak self] in self?.onFocus?() }
-      view.onMetadataChange = { [weak self] in
-        guard let self, let terminal = self.terminal else { return }
-        self.workingDirectory = terminal.workingDirectory
-        self.updateHeader()
-        self.onChange?()
-      }
-      view.onLocalServersChange = { [weak self] in
-        self?.updateServerDisplay()
-        self?.onLocalServersChange?()
-      }
-      view.onActivityChange = { [weak self] in
-        guard let self else { return }
-        statusView.update(programStatus, mode: engine.appearanceMode)
-        onActivityChange?()
-      }
-      body.addSubview(view)
-      view.translatesAutoresizingMaskIntoConstraints = false
-      NSLayoutConstraint.activate([
-        view.leadingAnchor.constraint(equalTo: body.leadingAnchor),
-        view.trailingAnchor.constraint(equalTo: body.trailingAnchor),
-        view.topAnchor.constraint(equalTo: body.topAnchor),
-        view.bottomAnchor.constraint(equalTo: body.bottomAnchor),
-      ])
-      body.addSubview(openButton, positioned: .above, relativeTo: view)
-      updateAddButton()
-      errorLabel.isHidden = true
-      updateHeader()
-      focus()
-      onChange?()
+      try startTerminal(command: nil)
     } catch {
       errorLabel.stringValue = error.localizedDescription
       errorLabel.isHidden = false
       openButton.setAccessibilityLabel("다시 열기")
       openButton.toolTip = "다시 열기"
     }
+  }
+
+  var canResumeCodexInPlace: Bool {
+    guard browser == nil else { return false }
+    guard let terminal else { return true }
+    return terminal.childPID > 0 && !terminal.hasUserInput && !terminal.hasMarkedText()
+      && !terminal.needsConfirmClose
+  }
+
+  func openCodex(command: String) throws {
+    guard canResumeCodexInPlace else { throw CodexResume.Failure.noSpace }
+    try startTerminal(command: command)
+  }
+
+  private func startTerminal(command: String?) throws {
+    layoutSubtreeIfNeeded()
+    let view = try TerminalView(
+      engine: engine, workingDirectory: workingDirectory, frame: body.bounds, command: command)
+    closeSearch(restoreFocus: false)
+    let previous = terminal
+    terminal = view
+    previous?.close()
+    previous?.removeFromSuperview()
+    view.onExit = { [weak self, weak view] in
+      guard let self, let view, self.terminal === view else { return }
+      self.closeTerminal()
+    }
+    view.onFocus = { [weak self] in self?.onFocus?() }
+    view.onMetadataChange = { [weak self] in
+      guard let self, let terminal = self.terminal else { return }
+      self.workingDirectory = terminal.workingDirectory
+      self.updateHeader()
+      self.onChange?()
+    }
+    view.onLocalServersChange = { [weak self] in
+      self?.updateServerDisplay()
+      self?.onLocalServersChange?()
+    }
+    view.onActivityChange = { [weak self] in
+      guard let self else { return }
+      statusView.update(programStatus, mode: engine.appearanceMode)
+      onActivityChange?()
+    }
+    body.addSubview(view)
+    view.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      view.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+      view.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+      view.topAnchor.constraint(equalTo: body.topAnchor),
+      view.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+    ])
+    body.addSubview(openButton, positioned: .above, relativeTo: view)
+    updateAddButton()
+    errorLabel.isHidden = true
+    updateHeader()
+    focus()
+    onChange?()
   }
 
   func closeTerminal() {
@@ -403,6 +427,8 @@ final class TerminalPaneView: NSView {
 
   @objc private func addRight() { onSplitRequested?(.horizontal) }
   @objc private func addDown() { onSplitRequested?(.vertical) }
+  @objc private func resumeCodex() { onCodexResumeRequested?(.latest) }
+  @objc private func chooseCodexSession() { onCodexResumeRequested?(.choose) }
 
   private func updateAddButton() {
     openButton.isHidden = isRunning && !isEditing
@@ -437,6 +463,14 @@ final class TerminalPaneView: NSView {
       .target = self
     header.menu = nameMenu
     titleButton.menu = nameMenu
+    let codexMenu = NSMenu()
+    codexMenu.addItem(withTitle: "Codex 이어가기", action: #selector(resumeCodex), keyEquivalent: "")
+      .target = self
+    codexMenu.addItem(
+      withTitle: "다른 Codex 세션 선택…", action: #selector(chooseCodexSession), keyEquivalent: ""
+    )
+    .target = self
+    codexButton.menu = codexMenu
     pathLabel.font = ChopStyle.font
     pathLabel.lineBreakMode = .byTruncatingMiddle
     pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -461,7 +495,7 @@ final class TerminalPaneView: NSView {
     }
     moveHandle.isHidden = true
     let row = ChopStyle.headerRow(views: [
-      moveHandle, titleButton, statusView, pathLabel, serverButton, zoomButton, close,
+      moveHandle, titleButton, statusView, pathLabel, serverButton, codexButton, zoomButton, close,
     ])
     header.addSubview(row)
     openButton = NSButton(
@@ -504,6 +538,7 @@ final class TerminalPaneView: NSView {
   }
 
   private func updateHeader() {
+    codexButton.isHidden = browser != nil
     statusView.update(programStatus, mode: engine.appearanceMode)
     updateServerDisplay()
     updateMoveHandle()

@@ -4,13 +4,14 @@ public enum CodexResume {
   public enum Mode: Sendable { case latest, choose }
 
   public enum Failure: Error, Equatable, LocalizedError {
-    case invalidDirectory, invalidShell, noSpace
+    case invalidDirectory, invalidShell, noSpace, webPane
 
     public var errorDescription: String? {
       switch self {
       case .invalidDirectory: "작업 폴더를 열 수 없어요. 폴더가 있는지 확인해 주세요."
       case .invalidShell: "기본 셸을 찾지 못했어요. 셸 설정을 확인해 주세요."
       case .noSpace: "Codex를 열 칸이 없어요. 사용하지 않는 칸을 닫아 주세요."
+      case .webPane: "터미널 칸을 선택한 뒤 Codex를 이어가 주세요."
       }
     }
   }

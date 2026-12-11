@@ -7,6 +7,7 @@ import GhosttyKit
 @MainActor
 final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   private(set) var surface: ghostty_surface_t?
+  private(set) var hasUserInput = false
   var onExit: (() -> Void)?
   var onFocus: (() -> Void)?
   var onMetadataChange: (() -> Void)?
@@ -49,7 +50,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 
   init(
     engine: TerminalEngine, workingDirectory: String,
-    frame: NSRect = NSRect(x: 0, y: 0, width: 800, height: 600)
+    frame: NSRect = NSRect(x: 0, y: 0, width: 800, height: 600), command: String? = nil
   ) throws {
     self.workingDirectory = workingDirectory
     super.init(
@@ -68,7 +69,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
     config.scale_factor = Double(NSScreen.main?.backingScaleFactor ?? 2)
     surface = workingDirectory.withCString {
       config.working_directory = $0
-      if let command = engine.command {
+      if let command = command ?? engine.command {
         return command.withCString {
           config.command = $0
           return ghostty_surface_new(app, &config)
@@ -182,6 +183,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   func receiveMobileInput(_ input: MobileInput) throws {
     guard surface != nil, childPID > 0 else { throw MobileInputFailure.closed }
     guard !hasMarkedText(), textAccumulator == nil else { throw MobileInputFailure.busy }
+    hasUserInput = true
     if let text = input.text {
       // Reuse Ghostty's bracketed-paste handling without changing the system clipboard.
       mobilePaste = text
@@ -291,6 +293,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 
   override func keyDown(with event: NSEvent) {
     if copySelectionShortcut(event) { return }
+    hasUserInput = true
     acknowledgeActivity()
     let wasComposing = hasMarkedText()
     textAccumulator = []
@@ -402,6 +405,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   }
 
   override func mouseDown(with event: NSEvent) {
+    hasUserInput = true
     acknowledgeActivity()
     window?.makeFirstResponder(self)
     mouseMoved(with: event)
@@ -478,7 +482,10 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
   }
 
   @objc func copy(_ sender: Any?) { performBinding("copy_to_clipboard") }
-  @objc func paste(_ sender: Any?) { performBinding("paste_from_clipboard") }
+  @objc func paste(_ sender: Any?) {
+    hasUserInput = true
+    performBinding("paste_from_clipboard")
+  }
   override func selectAll(_ sender: Any?) { performBinding("select_all") }
   override func scrollPageUp(_ sender: Any?) { performBinding("scroll_page_up") }
   override func scrollPageDown(_ sender: Any?) { performBinding("scroll_page_down") }
@@ -504,6 +511,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 
   func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
     markedText = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+    if !markedText.isEmpty { hasUserInput = true }
     if textAccumulator == nil { syncPreedit() }
   }
 
@@ -514,6 +522,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 
   func insertText(_ string: Any, replacementRange: NSRange) {
     let value = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+    if !value.isEmpty { hasUserInput = true }
     unmarkText()
     if textAccumulator != nil {
       textAccumulator?.append(value)
